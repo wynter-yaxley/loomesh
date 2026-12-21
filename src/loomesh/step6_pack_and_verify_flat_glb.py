@@ -1,0 +1,543 @@
+"""Step 6B: Build flattened PBR mesh in Blender, export standard GLB + packed .blend,
+then clear scene, re-import flattened GLB, verify integrity, and render 4-panel Cycles QA check.
+
+Usage:
+    blender.exe --background --python step6_pack_and_verify_flat_glb.py -- [--artifact-dir <dir>]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+try:
+    from .paths import ArtifactPaths
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from paths import ArtifactPaths
+
+_DEFAULT_AP = ArtifactPaths()
+GLB_OUT = _DEFAULT_AP.flattened_glb
+BLEND_OUT = _DEFAULT_AP.flattened_blend
+RENDER_OUT = _DEFAULT_AP.flattened_glb_render_check
+REPORT_OUT = _DEFAULT_AP.flattened_glb_verify_report
+
+
+def parse_args() -> argparse.Namespace:
+    argv = sys.argv
+    argv = argv[argv.index("--") + 1 :] if "--" in argv else []
+    p = argparse.ArgumentParser(description="Step 6b: Pack flattened PBR mesh to GLB/.blend and verify in Blender")
+    p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
+    return p.parse_args(argv)
+
+FONT_5X7: dict[str, list[str]] = {
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+    "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+    "D": ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
+    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
+    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+    "J": ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
+    "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+    "X": ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
+    "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    "6": ["01110", "10000", "10000", "11110", "10001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+    ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
+    ",": ["00000", "00000", "00000", "00000", "00110", "00100", "01000"],
+    ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
+    "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
+    "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
+    "/": ["00001", "00010", "00010", "00100", "01000", "01000", "10000"],
+    "(": ["00010", "00100", "01000", "01000", "01000", "00100", "00010"],
+    ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"],
+}
+
+
+def draw_text(img: np.ndarray, text: str, x0: int, y0: int, scale: int, color: tuple[float, float, float]) -> None:
+    h, w, _ = img.shape
+    cx = x0
+    col = np.array(color, dtype=np.float32)
+    for ch in text.upper():
+        glyph = FONT_5X7.get(ch, FONT_5X7[" "])
+        for gy, row_s in enumerate(glyph):
+            for gx, bit in enumerate(row_s):
+                if bit == "1":
+                    px0 = cx + gx * scale
+                    py0 = y0 + gy * scale
+                    px1 = min(w, px0 + scale)
+                    py1 = min(h, py0 + scale)
+                    if px0 >= 0 and py0 >= 0 and px0 < w and py0 < h:
+                        img[py0:py1, px0:px1] = col
+        cx += 6 * scale
+
+
+def clear_scene() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def clear_lights_and_cameras() -> None:
+    for obj in list(bpy.data.objects):
+        if obj.type in ("LIGHT", "CAMERA"):
+            bpy.data.objects.remove(obj, do_unlink=True)
+    for l in list(bpy.data.lights):
+        if l.users == 0:
+            bpy.data.lights.remove(l)
+    for c in list(bpy.data.cameras):
+        if c.users == 0:
+            bpy.data.cameras.remove(c)
+
+
+def build_suxiu_flat_object(mesh_path: Path, albedo_path: Path, rough_path: Path, normal_path: Path) -> bpy.types.Object:
+    data = np.load(mesh_path)
+    verts = data["vertices"].astype(np.float32)
+    faces = data["faces"].astype(np.int32)
+    uvs = data["uvs"].astype(np.float32)
+
+    mesh = bpy.data.meshes.new("SuzhouEmbroideryFlatMesh")
+    n_verts = len(verts)
+    n_faces = len(faces)
+    n_loops = n_faces * 3
+
+    mesh.vertices.add(n_verts)
+    mesh.vertices.foreach_set("co", verts.ravel())
+
+    mesh.loops.add(n_loops)
+    mesh.loops.foreach_set("vertex_index", faces.ravel())
+
+    mesh.polygons.add(n_faces)
+    mesh.polygons.foreach_set("loop_start", np.arange(0, n_loops, 3, dtype=np.int32))
+    mesh.polygons.foreach_set("loop_total", np.full(n_faces, 3, dtype=np.int32))
+    mesh.polygons.foreach_set("use_smooth", np.ones(n_faces, dtype=bool))
+
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    loop_uvs = uvs[faces.ravel()]
+    uv_layer.data.foreach_set("uv", loop_uvs.ravel())
+
+    mesh.update(calc_edges=True)
+    mesh.validate(clean_customdata=False)
+
+    obj = bpy.data.objects.new("SuzhouEmbroideryFlat", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+
+    # Standard PBR Principled BSDF material (glTF-native node graph)
+    mat = bpy.data.materials.new("SuzhouEmbroideryFlatMat")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    out_node.location = (500, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (180, 0)
+    bsdf.inputs["Metallic"].default_value = 0.0
+    nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+
+    # Albedo (sRGB) -> Base Color
+    img_albedo = bpy.data.images.load(str(albedo_path), check_existing=False)
+    img_albedo.colorspace_settings.name = "sRGB"
+    tex_albedo = nt.nodes.new("ShaderNodeTexImage")
+    tex_albedo.image = img_albedo
+    tex_albedo.location = (-360, 260)
+    nt.links.new(tex_albedo.outputs["Color"], bsdf.inputs["Base Color"])
+
+    # MetallicRoughness (Non-Color, R=0, G=Roughness, B=0) -> Separate Color -> Roughness / Metallic
+    img_rough = bpy.data.images.load(str(rough_path), check_existing=False)
+    img_rough.colorspace_settings.name = "Non-Color"
+    tex_rough = nt.nodes.new("ShaderNodeTexImage")
+    tex_rough.image = img_rough
+    tex_rough.location = (-460, -20)
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    sep.mode = "RGB"
+    sep.location = (-140, -20)
+    nt.links.new(tex_rough.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+
+    # Normal Map (Non-Color, Tangent Space, OpenGL +Y)
+    img_norm = bpy.data.images.load(str(normal_path), check_existing=False)
+    img_norm.colorspace_settings.name = "Non-Color"
+    tex_norm = nt.nodes.new("ShaderNodeTexImage")
+    tex_norm.image = img_norm
+    tex_norm.location = (-460, -320)
+    nmap = nt.nodes.new("ShaderNodeNormalMap")
+    nmap.space = "TANGENT"
+    nmap.inputs["Strength"].default_value = 1.0
+    nmap.location = (-140, -320)
+    nt.links.new(tex_norm.outputs["Color"], nmap.inputs["Color"])
+    nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+    obj.data.materials.append(mat)
+    print(f"[Build] {obj.name}: {len(mesh.vertices):,} verts, {len(mesh.polygons):,} tris, UV='UVMap'", flush=True)
+    return obj
+
+
+def setup_scene_camera(target: Vector, loc: Vector, lens_mm: float = 55.0) -> bpy.types.Object:
+    cd = bpy.data.cameras.new("QACam")
+    cd.lens = lens_mm
+    cd.clip_start = 0.002
+    cd.clip_end = 10.0
+    cam = bpy.data.objects.new("QACam", cd)
+    bpy.context.scene.collection.objects.link(cam)
+    cam.location = loc
+    cam.rotation_euler = (target - loc).to_track_quat("-Z", "Y").to_euler()
+    bpy.context.scene.camera = cam
+    return cam
+
+
+def add_sun(name: str, direction_from: Vector, energy: float, angle_deg: float, color=(1.0, 0.99, 0.97)) -> bpy.types.Object:
+    ld = bpy.data.lights.new(name, type="SUN")
+    ld.energy = energy
+    ld.angle = float(np.deg2rad(angle_deg))
+    ld.color = color
+    lo = bpy.data.objects.new(name, ld)
+    bpy.context.scene.collection.objects.link(lo)
+    lo.rotation_euler = (-direction_from.normalized()).to_track_quat("-Z", "Y").to_euler()
+    return lo
+
+
+def configure_cycles(width: int, height: int, samples: int = 32) -> str:
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.film_transparent = False
+    scene.render.use_persistent_data = True
+
+    try:
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+    except TypeError:
+        pass
+    scene.view_settings.exposure = 0.0
+    scene.view_settings.gamma = 1.0
+
+    world = bpy.data.worlds.new("QAWorld")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg is not None:
+        bg.inputs["Color"].default_value = (0.30, 0.31, 0.33, 1.0)
+        bg.inputs["Strength"].default_value = 0.55
+
+    scene.cycles.samples = samples
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 2
+    scene.cycles.glossy_bounces = 2
+    scene.cycles.use_denoising = True
+    try:
+        scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    except Exception:
+        pass
+
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for ct in ("OPTIX", "CUDA"):
+        try:
+            prefs.compute_device_type = ct
+            prefs.get_devices()
+            matched = [d for d in prefs.devices if d.type == ct]
+            if matched:
+                for d in prefs.devices:
+                    d.use = (d.type == ct)
+                scene.cycles.device = "GPU"
+                return f"GPU/{ct} ({matched[0].name})"
+        except Exception:
+            continue
+    scene.cycles.device = "CPU"
+    return "CPU"
+
+
+def render_panel(label: str, target: Vector, loc: Vector, lens_mm: float, light_fn, tmp_dir: Path, idx: int) -> np.ndarray:
+    clear_lights_and_cameras()
+    setup_scene_camera(target, loc, lens_mm=lens_mm)
+    light_fn()
+    out_p = tmp_dir / f"panel_{idx}.png"
+    bpy.context.scene.render.filepath = str(out_p)
+    t0 = time.perf_counter()
+    bpy.ops.render.render(write_still=True)
+    dt = time.perf_counter() - t0
+    print(f"[Render] Panel {idx} ({label}) done in {dt:.2f}s", flush=True)
+
+    img = bpy.data.images.load(str(out_p), check_existing=False)
+    w, h = img.size
+    arr = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(arr)
+    bpy.data.images.remove(img)
+    return np.flipud(arr.reshape(h, w, 4)[..., :3]).copy()
+
+
+def set_lighting_soft():
+    add_sun("SoftKey", Vector((-0.35, -0.35, 0.87)), energy=1.65, angle_deg=32.0, color=(1.0, 0.99, 0.98))
+    add_sun("SoftFill", Vector((0.55, 0.35, 0.75)), energy=0.55, angle_deg=55.0, color=(0.95, 0.97, 1.0))
+
+
+def set_lighting_oblique_strong():
+    # Strong raking side light (20 deg elevation) so flatness of cloth + raised silk embroidery are unmistakably clear
+    add_sun("ObliqueKey", Vector((-0.78, -0.52, 0.34)), energy=3.4, angle_deg=4.5, color=(1.0, 0.98, 0.94))
+    add_sun("ObliqueFill", Vector((0.55, 0.45, 0.70)), energy=0.45, angle_deg=50.0, color=(0.91, 0.95, 1.0))
+
+
+def set_lighting_rake(az_deg: float, el_deg: float, energy: float = 4.2):
+    az = np.deg2rad(az_deg)
+    el = np.deg2rad(el_deg)
+    d = Vector((np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)))
+    add_sun("RakeSun", d, energy=energy, angle_deg=4.5, color=(1.0, 0.975, 0.94))
+    df = Vector((-d.x, -d.y, 0.85))
+    add_sun("CoolFill", df, energy=0.52, angle_deg=50.0, color=(0.92, 0.96, 1.0))
+
+
+def inspect_imported_scene() -> dict:
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    if not meshes:
+        raise RuntimeError("Re-imported GLB contains NO mesh objects!")
+    obj = meshes[0]
+    m = obj.data
+    deps = bpy.context.evaluated_depsgraph_get()
+    oe = obj.evaluated_get(deps)
+    corners = [oe.matrix_world @ Vector(c) for c in oe.bound_box]
+    bmin = Vector((min(p.x for p in corners), min(p.y for p in corners), min(p.z for p in corners)))
+    bmax = Vector((max(p.x for p in corners), max(p.y for p in corners), max(p.z for p in corners)))
+    bsize = bmax - bmin
+
+    mat_info = []
+    for mat in m.materials:
+        if mat is None or not mat.use_nodes:
+            mat_info.append({"name": str(mat), "nodes": []})
+            continue
+        imgs = []
+        nodes = []
+        for n in mat.node_tree.nodes:
+            nodes.append(n.type)
+            if n.type == "TEX_IMAGE" and n.image is not None:
+                imgs.append({
+                    "name": n.image.name,
+                    "size": list(n.image.size),
+                    "colorspace": n.image.colorspace_settings.name,
+                    "packed": n.image.packed_file is not None,
+                })
+        mat_info.append({"name": mat.name, "nodes": nodes, "images": imgs})
+
+    info = {
+        "mesh_count": len(meshes),
+        "obj_name": obj.name,
+        "verts": len(m.vertices),
+        "faces": len(m.polygons),
+        "uv_layers": [uv.name for uv in m.uv_layers],
+        "has_custom_normals": m.has_custom_normals,
+        "bbox_min_m": [round(float(x), 5) for x in bmin],
+        "bbox_max_m": [round(float(x), 5) for x in bmax],
+        "bbox_size_m": [round(float(x), 5) for x in bsize],
+        "materials": mat_info,
+    }
+    print(f"[Verify GLB] {json.dumps(info, indent=2)}", flush=True)
+    return info
+
+
+def main() -> None:
+    global GLB_OUT, BLEND_OUT, RENDER_OUT, REPORT_OUT
+    args = parse_args()
+    ap = ArtifactPaths(args.artifact_dir)
+    ap.ensure_dirs()
+    GLB_OUT = ap.flattened_glb
+    BLEND_OUT = ap.flattened_blend
+    RENDER_OUT = ap.flattened_glb_render_check
+    REPORT_OUT = ap.flattened_glb_verify_report
+
+    t_all = time.perf_counter()
+    meta = json.loads(ap.assets_meta_flat.read_text(encoding="utf-8"))
+
+    # 1. Fresh scene -> build flattened mesh + material (reusing albedo.png and roughness.png directly)
+    clear_scene()
+    obj = build_suxiu_flat_object(
+        ap.mesh_data_flat,
+        ap.albedo_png,
+        ap.roughness_png,
+        ap.normal_flat_png,
+    )
+
+    center = Vector((0.0, 0.0, 0.0))
+    bsize = Vector(meta["bbox_size_m"])
+    span = max(bsize.x, bsize.y)
+    setup_scene_camera(center, Vector((0.0, -span * 0.02, span * 1.45)), lens_mm=50.0)
+    set_lighting_soft()
+
+    # 2. Export standard binary GLB
+    t_exp = time.perf_counter()
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+    bpy.ops.export_scene.gltf(
+        filepath=str(GLB_OUT),
+        export_format="GLB",
+        use_selection=True,
+        export_texcoords=True,
+        export_normals=True,
+        export_tangents=True,
+        export_materials="EXPORT",
+        export_image_format="AUTO",
+        export_yup=True,
+        export_apply=True,
+    )
+    dt_exp = time.perf_counter() - t_exp
+    glb_bytes = GLB_OUT.stat().st_size
+    print(f"[Export GLB] {GLB_OUT} -> {glb_bytes:,} bytes ({glb_bytes/1024/1024:.2f} MB) in {dt_exp:.2f}s", flush=True)
+
+    # 3. Pack all textures & save self-contained .blend
+    t_blend = time.perf_counter()
+    bpy.ops.file.pack_all()
+    bpy.ops.wm.save_as_mainfile(filepath=str(BLEND_OUT), compress=True)
+    dt_blend = time.perf_counter() - t_blend
+    blend_bytes = BLEND_OUT.stat().st_size
+    print(f"[Save Blend] {BLEND_OUT} -> {blend_bytes:,} bytes ({blend_bytes/1024/1024:.2f} MB) in {dt_blend:.2f}s", flush=True)
+
+    # 4. Clear scene & re-import flattened GLB for closed-loop verification
+    t_imp = time.perf_counter()
+    clear_scene()
+    bpy.ops.import_scene.gltf(filepath=str(GLB_OUT))
+    dt_imp = time.perf_counter() - t_imp
+    print(f"[Re-import GLB] Done in {dt_imp:.2f}s", flush=True)
+    verify_info = inspect_imported_scene()
+
+    assert verify_info["verts"] > 100_000, "Too few vertices after GLB re-import!"
+    assert verify_info["faces"] > 200_000, "Too few faces after GLB re-import!"
+    assert len(verify_info["uv_layers"]) >= 1, "Missing UV layer after GLB re-import!"
+
+    # 5. Render 4-view Cycles QA sheet from re-imported flattened GLB
+    dev = configure_cycles(width=960, height=720, samples=32)
+    print(f"[Cycles] Active render device: {dev}", flush=True)
+
+    bmin = Vector(verify_info["bbox_min_m"])
+    bmax = Vector(verify_info["bbox_max_m"])
+    bcenter = 0.5 * (bmin + bmax)
+    bdim = bmax - bmin
+    max_xy = max(bdim.x, bdim.y)
+
+    roi_flower = Vector(meta["roi_flower_m"])
+    roi_bud = Vector(meta["roi_bud_stem_m"])
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp_dir = Path(td)
+        p1 = render_panel(
+            "1. FLAT GLB TOP OVERVIEW",
+            bcenter,
+            bcenter + Vector((0.0, 0.0, max_xy * 1.48)),
+            lens_mm=50.0,
+            light_fn=set_lighting_soft,
+            tmp_dir=tmp_dir,
+            idx=1,
+        )
+        p2 = render_panel(
+            "2. FLAT GLB 45-DEG OBLIQUE (STRONG SIDE LIGHT)",
+            bcenter,
+            bcenter + Vector((0.0, -max_xy * 1.08, max_xy * 1.02)),
+            lens_mm=50.0,
+            light_fn=set_lighting_oblique_strong,
+            tmp_dir=tmp_dir,
+            idx=2,
+        )
+        p3 = render_panel(
+            "3. FLOWER & STAMEN (RAKE L+UP)",
+            roi_flower,
+            roi_flower + Vector((0.0, -0.025, 0.115)),
+            lens_mm=65.0,
+            light_fn=lambda: set_lighting_rake(az_deg=145.0, el_deg=16.0, energy=4.2),
+            tmp_dir=tmp_dir,
+            idx=3,
+        )
+        p4 = render_panel(
+            "4. BUD & ARCH STEM (RAKE L+UP)",
+            roi_bud,
+            roi_bud + Vector((0.0, -0.025, 0.110)),
+            lens_mm=65.0,
+            light_fn=lambda: set_lighting_rake(az_deg=145.0, el_deg=16.0, energy=4.2),
+            tmp_dir=tmp_dir,
+            idx=4,
+        )
+
+    ph, pw, _ = p1.shape
+    hdr_h, gap = 38, 10
+    sheet_w = pw * 2 + gap
+    sheet_h = (ph + hdr_h) * 2 + gap
+    sheet = np.full((sheet_h, sheet_w, 3), 0.09, dtype=np.float32)
+
+    panels = [
+        (p1, 0, 0, f"1. FLAT GLB TOP OVERVIEW ({verify_info['verts']}V {verify_info['faces']}F)"),
+        (p2, pw + gap, 0, "2. FLAT GLB 45-DEG OBLIQUE (NO WRINKLES - SILK RELIEF)"),
+        (p3, 0, ph + hdr_h + gap, "3. FLOWER/STAMEN (RAKE AZ145 EL16 - FROM LEFT-TOP)"),
+        (p4, pw + gap, ph + hdr_h + gap, "4. BUD/ARCH STEM (RAKE AZ145 EL16 - FROM LEFT-TOP)"),
+    ]
+    for arr, ox, oy, label in panels:
+        sheet[oy + hdr_h : oy + hdr_h + ph, ox : ox + pw] = np.clip(arr, 0.0, 1.0)
+        draw_text(sheet, label, ox + 12, oy + 11, scale=2, color=(0.95, 0.95, 0.92))
+
+    out_img = bpy.data.images.new("FlatQASheet", width=sheet_w, height=sheet_h, alpha=False)
+    rgba = np.ones((sheet_h, sheet_w, 4), dtype=np.float32)
+    rgba[..., :3] = np.flipud(sheet)
+    out_img.pixels.foreach_set(rgba.ravel())
+    out_img.filepath_raw = str(RENDER_OUT)
+    out_img.file_format = "PNG"
+    out_img.save()
+    bpy.data.images.remove(out_img)
+
+    total_dt = time.perf_counter() - t_all
+    report = {
+        "glb_path": str(GLB_OUT),
+        "glb_bytes": glb_bytes,
+        "glb_mb": round(glb_bytes / 1024 / 1024, 2),
+        "blend_path": str(BLEND_OUT),
+        "blend_bytes": blend_bytes,
+        "blend_mb": round(blend_bytes / 1024 / 1024, 2),
+        "render_path": str(RENDER_OUT),
+        "device": dev,
+        "export_sec": round(dt_exp, 2),
+        "save_blend_sec": round(dt_blend, 2),
+        "reimport_sec": round(dt_imp, 2),
+        "total_sec": round(total_dt, 2),
+        "verify_info": verify_info,
+    }
+    REPORT_OUT.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"\n[DONE] Total Blender flattened pipeline elapsed: {total_dt:.2f}s | saved {RENDER_OUT}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loomesh"
+version = "0.1.0a1"
+description = "Where the loom meets the mesh: cross-modal 3D scan & 16-bit RAW digitization pipeline for embroidery."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+    { name = "wynter-yaxley" },
+]
+keywords = ["embroidery", "3d-scanning", "photogrammetry", "dng", "ply", "glb", "blender", "cultural-heritage"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Image Processing",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = [
+    "numpy",
+    "scipy",
+    "opencv-python",
+    "pillow",
+    "matplotlib",
+    "rawpy",
+]
+
+[project.optional-dependencies]
+# Reserved for future Transformer-based stitch recognition and segmentation models.
+ai = ["torch>=2.0"]
+
+[project.scripts]
+loomesh = "loomesh.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/wynter-yaxley/loomesh"
+Repository = "https://github.com/wynter-yaxley/loomesh"
+
+[tool.setuptools.packages.find]
+where = ["src"]

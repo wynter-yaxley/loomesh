@@ -1,0 +1,43 @@
+# Python / Packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Large 3D / RAW / intermediate assets
+*.ply
+*.dng
+*.DNG
+*.glb
+*.gltf
+*.blend
+*.blend1
+*.npy
+*.npz
+*.exr
+*.tif
+*.tiff
+
+# Artifact working directories
+artifact/
+data/
+processed/
+preview/
+qa/
+cache/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
