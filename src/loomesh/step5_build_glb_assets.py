@@ -496,17 +496,40 @@ def main() -> None:
         p = np.array([xy[0], xy[1], w_mm / 1000.0], dtype=np.float64) - center
         return [float(x) for x in p]
 
-    # Sample mean height in each ROI from step3_finalize_and_map.py
-    # Main flower & stamen: x=[880,1440], y=[740,1300]
-    # Arch stem & flower bud: x=[520,1020], y=[840,1340]
+    # Auto-locate two diagnostic ROIs from upright DNG embroidery bbox mapped into PLY grid
+    ys_d, xs_d = np.where(dng_feat > 0.25)
+    if xs_d.size < 200:
+        ys_d, xs_d = np.where(dng_feat > 0.10)
+    dx0, dx1 = float(np.percentile(xs_d, 0.5)), float(np.percentile(xs_d, 99.5))
+    dy0, dy1 = float(np.percentile(ys_d, 0.5)), float(np.percentile(ys_d, 99.5))
+    H_inv = np.linalg.inv(H_ply_to_dng)
+
+    def dng_rel_to_ply(rx: float, ry: float) -> tuple[float, float]:
+        xd = dx0 + rx * (dx1 - dx0)
+        yd = dy0 + ry * (dy1 - dy0)
+        p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
+        return float(p[0] / p[2]), float(p[1] / p[2])
+
+    corners_p = np.array([dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)])
+    span_p = float(max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min()))
+    half_roi = int(np.clip(round(0.28 * span_p), 180, 300))
+
+    def roi_box_at(rx: float, ry: float) -> tuple[int, int, int, int]:
+        cx_p, cy_p = dng_rel_to_ply(rx, ry)
+        x0 = int(np.clip(round(cx_p) - half_roi, 0, max(0, W_p - 2 * half_roi)))
+        y0 = int(np.clip(round(cy_p) - half_roi, 0, max(0, H_p - 2 * half_roi)))
+        return x0, y0, min(W_p, x0 + 2 * half_roi), min(H_p, y0 + 2 * half_roi)
+
     def roi_center(x0, y0, x1, y1):
         sub_h = h_smooth[y0:y1, x0:x1]
         sub_m = valid_mask[y0:y1, x0:x1]
         wm = float(np.median(sub_h[sub_m])) if sub_m.any() else 0.0
         return ply_to_world_m(0.5 * (x0 + x1), 0.5 * (y0 + y1), wm)
 
-    roi_flower = roi_center(880, 740, 1440, 1300)
-    roi_bud_stem = roi_center(520, 840, 1020, 1340)
+    box_main = roi_box_at(0.52, 0.44)
+    box_detail = roi_box_at(0.22, 0.85)
+    roi_flower = roi_center(*box_main)
+    roi_bud_stem = roi_center(*box_detail)
 
     # Save mesh_data.npz
     mesh_path = ap.mesh_data
@@ -597,11 +620,12 @@ def main() -> None:
         flush=True,
     )
 
-    # Save rotated upright preview sheet of normal.png (overview + flower zoom + bud zoom)
+    # Save preview sheet of normal.png (overview + main motif zoom + detail zoom)
     prev_full = cv2.resize(normal_rgb, (1026, 934), interpolation=cv2.INTER_AREA)
-    zoom_flower = cv2.resize(normal_rgb[740:1300, 880:1440], (600, 600), interpolation=cv2.INTER_NEAREST)
-    zoom_bud = cv2.resize(normal_rgb[840:1340, 520:1020], (600, 600), interpolation=cv2.INTER_NEAREST)
-    # Rotate zooms roughly upright (90 deg CW since angle_deg ~ -84 deg) for easier human viewing
+    mx0, my0, mx1, my1 = box_main
+    dx0_b, dy0_b, dx1_b, dy1_b = box_detail
+    zoom_flower = cv2.resize(normal_rgb[my0:my1, mx0:mx1], (600, 600), interpolation=cv2.INTER_NEAREST)
+    zoom_bud = cv2.resize(normal_rgb[dy0_b:dy1_b, dx0_b:dx1_b], (600, 600), interpolation=cv2.INTER_NEAREST)
     prev_rot = cv2.rotate(prev_full, cv2.ROTATE_90_CLOCKWISE)
     zf_rot = cv2.rotate(zoom_flower, cv2.ROTATE_90_CLOCKWISE)
     zb_rot = cv2.rotate(zoom_bud, cv2.ROTATE_90_CLOCKWISE)
@@ -622,8 +646,8 @@ def main() -> None:
         f"normal.png preview (rot90CW) | cloth={cloth_rgb_mean} std={cloth_rgb_std} | emb_tilt_p95={emb_tilt_p95:.3f}",
         (14, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2, cv2.LINE_AA,
     )
-    cv2.putText(sheet, "Flower & stamen (normal)", (w_ov + 26, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
-    cv2.putText(sheet, "Bud & stem (normal)", (w_ov + 26, 536), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(sheet, "Main motif (normal)", (w_ov + 26, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(sheet, "Detail ROI (normal)", (w_ov + 26, 536), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
     prev_path = ap.glb_normal_preview
     cv2.imwrite(str(prev_path), cv2.cvtColor(sheet, cv2.COLOR_RGB2BGR))
 

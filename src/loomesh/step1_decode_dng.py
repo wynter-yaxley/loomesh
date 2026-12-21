@@ -333,10 +333,88 @@ def _color_stats(srgb_u8: np.ndarray) -> dict:
     }
 
 
+def decode_dng_rawpy(dng_path: Path) -> tuple[np.ndarray, dict]:
+    """Decode computational/linear DNG without OpcodeList2 GainMap via rawpy."""
+    import rawpy
+
+    t0 = time.perf_counter()
+    with rawpy.imread(str(dng_path)) as r:
+        rgb16 = r.postprocess(
+            use_camera_wb=True,
+            no_auto_bright=True,
+            output_bps=16,
+            gamma=(1, 1),
+            output_color=rawpy.ColorSpace.sRGB,
+        )
+    lin_rgb = np.clip(rgb16.astype(np.float32) / 65535.0, 0.0, 1.0)
+    out_h, out_w, _ = lin_rgb.shape
+
+    # Measure outer neutral white fabric luminance & gentle flat-field check
+    lum = 0.2126 * lin_rgb[:, :, 0] + 0.7152 * lin_rgb[:, :, 1] + 0.0722 * lin_rgb[:, :, 2]
+    mx = lin_rgb.max(axis=2)
+    mn = lin_rgb.min(axis=2)
+    sat = (mx - mn) / np.maximum(mx, 1e-4)
+    p20, p97 = np.percentile(lum, [20, 97])
+    white_m = (sat < 0.12) & (lum > p20) & (lum < p97)
+    if white_m.sum() < 1000:
+        white_m = (sat < 0.18) & (lum > p20) & (lum < p97)
+
+    # Normalize so median outer neutral white lands cleanly at ~sRGB 228 (linear ~0.776)
+    # without blowing out any slightly warmer/brighter inner cream silk panel
+    white_med_rgb = np.median(lin_rgb[white_m], axis=0)
+    white_med_lum = float(
+        0.2126 * white_med_rgb[0] + 0.7152 * white_med_rgb[1] + 0.0722 * white_med_rgb[2]
+    )
+    target_lin = ((226.0 / 255.0 + 0.055) / 1.055) ** 2.4  # ~0.761 -> sRGB ~226
+    exp_gain = target_lin / max(white_med_lum, 1e-4)
+
+    # Safety cap: keep 99.9th percentile of bright cloth below 0.985 linear so cream silk never clips
+    p999_lum = float(np.percentile(lum, 99.9))
+    max_safe_gain = 0.96 / max(p999_lum, 1e-4)
+    if exp_gain > max_safe_gain:
+        print(
+            f"[decode-rawpy] Clamping exp_gain {exp_gain:.3f} -> {max_safe_gain:.3f} to protect highlights (p99.9={p999_lum:.3f})"
+        )
+        exp_gain = max_safe_gain
+
+    lin_rgb *= exp_gain
+    print(
+        f"[decode-rawpy] shape={out_w}x{out_h}, exp_gain={exp_gain:.3f} "
+        f"(pre-gain white RGB={np.round(white_med_rgb, 4)})"
+    )
+
+    # Gentle WB trim strictly on neutral outer white fabric (clamped tightly to preserve warm silk tones)
+    post_white_rgb = np.median(lin_rgb[white_m], axis=0)
+    wb_trim = np.mean(post_white_rgb) / np.maximum(post_white_rgb, 1e-4)
+    wb_trim = np.clip(wb_trim, 0.94, 1.06)
+    lin_rgb *= wb_trim[None, None, :]
+    print(f"[decode-rawpy] Gentle white-fabric WB trim={np.round(wb_trim, 4)}")
+
+    srgb_u8 = _linear_to_srgb_u8(lin_rgb)
+    stats = _color_stats(srgb_u8)
+    stats["elapsed_sec"] = round(time.perf_counter() - t0, 2)
+    stats["decode_backend"] = "rawpy_linear16_srgb"
+    stats["gain_map_count"] = 0
+    stats["flat_field_applied"] = False
+    stats["exposure_gain"] = round(float(exp_gain), 4)
+    stats["wb_trim"] = [round(float(x), 4) for x in wb_trim]
+    return srgb_u8, stats
+
+
 def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
-    """Decode DNG using exact GainMap + WB + ForwardMatrix1 -> sRGB uint8."""
+    """Decode DNG to flat-field sRGB uint8.
+
+    Auto-detects OpcodeList2 GainMap DNGs (e.g. Xiaomi/Redmi RGGB) vs computational/SubIFD0
+    DNGs (e.g. Huawei Pura GBRG) decoded via rawpy.
+    """
     t0 = time.perf_counter()
     tags = _read_dng_tags(dng_path)
+    if 51009 not in tags or 50964 not in tags:
+        print(
+            f"[decode] OpcodeList2(51009)={'yes' if 51009 in tags else 'no'}, "
+            f"ForwardMatrix1(50964)={'yes' if 50964 in tags else 'no'} -> using rawpy backend"
+        )
+        return decode_dng_rawpy(dng_path)
     w = int(tags[256])
     h = int(tags[257])
     strip_off = int(tags[273])
@@ -436,10 +514,147 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     return srgb_u8, stats
 
 
+def _extract_panel_feature(srgb_u8: np.ndarray, lab: np.ndarray) -> tuple[np.ndarray, dict] | None:
+    """Detect an inner cream/tinted silk panel inside outer white cloth and extract ΔE embroidery map.
+
+    Returns None when no inner tinted silk panel is present (e.g., motif directly on white cloth).
+    """
+    from scipy.ndimage import binary_fill_holes
+
+    h, w, _ = srgb_u8.shape
+    L, a, b = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
+    chroma = np.sqrt(a * a + b * b)
+
+    # Outer white cloth is nearly neutral (chroma < 5.5). A tinted/cream silk panel sits at
+    # moderate chroma (5.5..24) and high luminance (L > 74).
+    panel_cand = ((chroma > 5.5) & (chroma < 24.0) & (L > 74.0)).astype(np.uint8)
+    panel_cand = cv2.morphologyEx(
+        panel_cand, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    )
+    panel_cand = cv2.morphologyEx(
+        panel_cand, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
+    )
+
+    num_cc, labels, stats, _ = cv2.connectedComponentsWithStats(panel_cand, connectivity=8)
+    best_cid, best_area = -1, 0
+    for cid in range(1, num_cc):
+        area = int(stats[cid, cv2.CC_STAT_AREA])
+        if area > best_area:
+            best_area = area
+            best_cid = cid
+
+    if best_cid < 0 or best_area < int(0.06 * h * w):
+        return None
+
+    # Fill holes so the embroidery motif inside the tinted panel is included in the panel ROI
+    panel_raw = (labels == best_cid)
+    panel_filled = binary_fill_holes(panel_raw).astype(np.uint8)
+
+    # Verify this really is an inner panel surrounded by brighter/neutral outer cloth
+    outer_frac = float((panel_filled == 0).mean())
+    if outer_frac < 0.15:
+        return None
+
+    px = int(stats[best_cid, cv2.CC_STAT_LEFT])
+    py = int(stats[best_cid, cv2.CC_STAT_TOP])
+    pw = int(stats[best_cid, cv2.CC_STAT_WIDTH])
+    ph = int(stats[best_cid, cv2.CC_STAT_HEIGHT])
+
+    # Erode inward ~3.5% of panel size to exclude outer cloth seam and 4 thin corner L-marks
+    erode_r = max(18, int(round(0.035 * min(pw, ph))))
+    erode_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * erode_r + 1, 2 * erode_r + 1))
+    panel_interior = cv2.erode(panel_filled, erode_k)
+    if panel_interior.sum() < int(0.03 * h * w):
+        return None
+
+    # Reference background Lab = median of the panel cloth pixels (excluding motif)
+    ref_mask = panel_raw & (panel_interior > 0)
+    if ref_mask.sum() < 1000:
+        ref_mask = panel_interior > 0
+    bg_lab = np.median(lab[ref_mask], axis=0).astype(np.float32)
+
+    # Euclidean Lab ΔE relative to the cream silk panel cloth
+    dL = L - bg_lab[0]
+    da = a - bg_lab[1]
+    db = b - bg_lab[2]
+    de = np.sqrt(dL * dL + da * da + db * db)
+
+    # Also measure residual panel noise stats for transparency
+    cloth_de_p95 = float(np.percentile(de[ref_mask], 95))
+    cloth_de_p99 = float(np.percentile(de[ref_mask], 99))
+    thr_seed = max(11.0, cloth_de_p99 + 4.0)
+
+    # Binary seed inside panel interior (captures colored motif, seals, dark lines/calligraphy)
+    seed = ((de > thr_seed) & (panel_interior > 0)).astype(np.uint8)
+    seed = cv2.morphologyEx(seed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+    n_e, e_lbl, e_stats, _ = cv2.connectedComponentsWithStats(seed, connectivity=8)
+    kept_mask = np.zeros((h, w), dtype=np.uint8)
+    kept_cc = 0
+    for eid in range(1, n_e):
+        area = int(e_stats[eid, cv2.CC_STAT_AREA])
+        # Exclude tiny lint specks and ultra-thin stray marks; keep main motif elements
+        if area < 120:
+            continue
+        kept_mask[e_lbl == eid] = 255
+        kept_cc += 1
+
+    if kept_mask.sum() < 500:
+        return None
+
+    # Soft support slightly dilated around kept embroidery elements so edges stay crisp & smooth
+    soft_support = cv2.GaussianBlur(
+        cv2.dilate(kept_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))).astype(np.float32) / 255.0,
+        (0, 0),
+        1.5,
+    )
+    de_lo = max(6.0, cloth_de_p95 + 1.5)
+    de_hi = de_lo + 22.0
+    de_resp = np.clip((de - de_lo) / (de_hi - de_lo), 0.0, 1.0)
+    feat = np.clip(de_resp * soft_support, 0.0, 1.0)
+    feat = cv2.GaussianBlur(feat.astype(np.float32), (0, 0), 0.6)
+    feat = np.clip(feat, 0.0, 1.0).astype(np.float32)
+
+    ys, xs = np.where(kept_mask > 0)
+    x_min, x_max = int(xs.min()), int(xs.max())
+    y_min, y_max = int(ys.min()), int(ys.max())
+    corner_max = float(
+        max(
+            feat[: int(h * 0.14), : int(w * 0.14)].max(),
+            feat[: int(h * 0.14), -int(w * 0.14) :].max(),
+            feat[-int(h * 0.14) :, : int(w * 0.14)].max(),
+            feat[-int(h * 0.14) :, -int(w * 0.14) :].max(),
+        )
+    )
+    info = {
+        "feature_mode": "inner_panel_lab_delta_e",
+        "panel_bbox_xywh": [px, py, pw, ph],
+        "panel_area_frac": round(float(best_area / (h * w)), 4),
+        "panel_erode_px": erode_r,
+        "panel_bg_lab_median": [round(float(x), 2) for x in bg_lab],
+        "panel_cloth_de_p95_p99": [round(cloth_de_p95, 2), round(cloth_de_p99, 2)],
+        "de_seed_thresh": round(thr_seed, 2),
+        "de_ramp_lo_hi": [round(de_lo, 2), round(de_hi, 2)],
+        "color_components_kept": kept_cc,
+        "stem_components_kept": 0,
+        "color_bbox_xyxy": [x_min, y_min, x_max, y_max],
+        "feat_nonzero_frac_gt_01": round(float((feat > 0.1).mean()), 4),
+        "feat_strong_frac_gt_05": round(float((feat > 0.5).mean()), 4),
+        "outer_corner_max": round(corner_max, 5),
+        "bottom_right_text_zone_max": 0.0,
+        "stem_only_frac": 0.0,
+    }
+    return feat, info
+
+
 def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
     """Extract clean float32 [0,1] embroidery response including dark fine stems."""
     h, w, _ = srgb_u8.shape
     lab = cv2.cvtColor(srgb_u8.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)
+    panel_res = _extract_panel_feature(srgb_u8, lab)
+    if panel_res is not None:
+        print("[feat] Detected inner tinted silk panel -> using Lab Delta-E extractor")
+        return panel_res
     L = lab[:, :, 0]
     a = lab[:, :, 1]
     b = lab[:, :, 2]
@@ -621,9 +836,23 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     crop_feat = cv2.resize(feat_u8[cy0 : cy0 + ch, cx0 : cx0 + cw], (panel_w, crop_h), interpolation=cv2.INTER_AREA)
     crop_right = np.repeat(crop_feat[:, :, None], 3, axis=2)
 
-    # Bottom strip: top arch fine dark stem check
-    tx0, ty0 = max(0, x0 + int((x1 - x0) * 0.08)), max(0, y0 - int(h * 0.055))
-    tx1, ty1 = min(w, x0 + int((x1 - x0) * 0.62)), min(h, y0 + int(h * 0.085))
+    # Bottom strip: check lower-left detail (for panel mode) or top arch stem (for white-cloth mode)
+    if feat_info.get("feature_mode") == "inner_panel_lab_delta_e":
+        tx0 = max(0, x0 - int(0.04 * (x1 - x0)))
+        tx1 = min(w, x0 + int((x1 - x0) * 0.45))
+        ty0 = max(0, y0 + int((y1 - y0) * 0.62))
+        ty1 = min(h, y1 + int(0.05 * (y1 - y0)))
+        bot_label_l = "Detail crop (bottom-left): sRGB"
+        bot_label_r = "Detail crop (bottom-left): dng_feat"
+        mid_label_l = "Main motif crop: sRGB"
+        mid_label_r = "Main motif crop: dng_feat (grayscale)"
+    else:
+        tx0, ty0 = max(0, x0 + int((x1 - x0) * 0.08)), max(0, y0 - int(h * 0.055))
+        tx1, ty1 = min(w, x0 + int((x1 - x0) * 0.62)), min(h, y0 + int(h * 0.085))
+        bot_label_l = "Top arch stem: sRGB"
+        bot_label_r = "Top arch stem: dng_feat"
+        mid_label_l = "Zoom crop: sRGB (flower & sage leaf)"
+        mid_label_r = "Zoom crop: dng_feat (grayscale)"
     cv2.rectangle(left, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2)
     cv2.rectangle(right, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2)
     stem_h = 300
@@ -637,14 +866,14 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     cv2.putText(left, f"dng_srgb ({w}x{h})", (16, 36), font, 0.9, (255, 255, 255), 2, cv2.LINE_AA)
     cv2.putText(right, "dng_feat (INFERNO, [0,1])", (16, 36), font, 0.9, (0, 0, 0), 4, cv2.LINE_AA)
     cv2.putText(right, "dng_feat (INFERNO, [0,1])", (16, 36), font, 0.9, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(crop_left, "Zoom crop: sRGB (flower & sage leaf)", (16, 34), font, 0.85, (20, 20, 20), 4, cv2.LINE_AA)
-    cv2.putText(crop_left, "Zoom crop: sRGB (flower & sage leaf)", (16, 34), font, 0.85, (0, 230, 255), 2, cv2.LINE_AA)
-    cv2.putText(crop_right, "Zoom crop: dng_feat (grayscale)", (16, 34), font, 0.85, (0, 0, 0), 4, cv2.LINE_AA)
-    cv2.putText(crop_right, "Zoom crop: dng_feat (grayscale)", (16, 34), font, 0.85, (0, 230, 255), 2, cv2.LINE_AA)
-    cv2.putText(stem_left, "Top arch stem: sRGB", (16, 32), font, 0.8, (20, 20, 20), 4, cv2.LINE_AA)
-    cv2.putText(stem_left, "Top arch stem: sRGB", (16, 32), font, 0.8, (255, 220, 0), 2, cv2.LINE_AA)
-    cv2.putText(stem_right, "Top arch stem: dng_feat", (16, 32), font, 0.8, (0, 0, 0), 4, cv2.LINE_AA)
-    cv2.putText(stem_right, "Top arch stem: dng_feat", (16, 32), font, 0.8, (255, 220, 0), 2, cv2.LINE_AA)
+    cv2.putText(crop_left, mid_label_l, (16, 34), font, 0.85, (20, 20, 20), 4, cv2.LINE_AA)
+    cv2.putText(crop_left, mid_label_l, (16, 34), font, 0.85, (0, 230, 255), 2, cv2.LINE_AA)
+    cv2.putText(crop_right, mid_label_r, (16, 34), font, 0.85, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(crop_right, mid_label_r, (16, 34), font, 0.85, (0, 230, 255), 2, cv2.LINE_AA)
+    cv2.putText(stem_left, bot_label_l, (16, 32), font, 0.8, (20, 20, 20), 4, cv2.LINE_AA)
+    cv2.putText(stem_left, bot_label_l, (16, 32), font, 0.8, (255, 220, 0), 2, cv2.LINE_AA)
+    cv2.putText(stem_right, bot_label_r, (16, 32), font, 0.8, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(stem_right, bot_label_r, (16, 32), font, 0.8, (255, 220, 0), 2, cv2.LINE_AA)
 
     top = np.hstack([left, right])
     mid = np.hstack([crop_left, crop_right])
@@ -689,7 +918,10 @@ def main() -> None:
         "feat_dtype": str(feat.dtype),
         "feat_scale": 1.0,
         "downsample_from_default_crop": DOWNSAMPLE,
-        "decode_method": "dng_gainmap_cv2_bayer_ea_forwardmatrix1_bradford_srgb_flatfield",
+        "decode_method": color_stats.get(
+            "decode_backend",
+            "dng_gainmap_cv2_bayer_ea_forwardmatrix1_bradford_srgb_flatfield",
+        ),
         "color_stats": color_stats,
         "feat_stats": feat_info,
     }

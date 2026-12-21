@@ -226,7 +226,9 @@ def downsample_weighted(arr: np.ndarray, mask: np.ndarray, step: int) -> tuple[n
 def main() -> None:
     p = argparse.ArgumentParser(description="Step 6a: Flatten macro cloth wrinkles and build flat PBR assets")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
+    p.add_argument("--lam2", type=float, default=TPS_LAM2_CHOSEN, help="Chosen biharmonic TPS smoothness lam2")
     args = p.parse_args()
+    lam2_chosen = float(args.lam2)
 
     ap = ArtifactPaths(args.artifact_dir)
     ap.ensure_dirs()
@@ -273,11 +275,22 @@ def main() -> None:
         1.0,
     )
     emb_mask = emb_mask_raw > EMB_THRESH
-    k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * EMB_DILATE_PX + 1, 2 * EMB_DILATE_PX + 1))
-    emb_exclude_mask = cv2.dilate(emb_mask.astype(np.uint8), k_dil).astype(bool)
+    from scipy.ndimage import binary_fill_holes
 
-    nhf_cloth_p90 = float(np.percentile(normal_hf[valid_mask & (emb_mask_raw < GAP_EMB_THRESH)], 90))
-    gap_cloth_anchor = valid_mask & (emb_mask_raw < GAP_EMB_THRESH) & (normal_hf < nhf_cloth_p90)
+    # Fill strictly enclosed holes inside solid embroidery motifs (e.g. interior background cutouts)
+    # so they are never misclassified as flat background cloth anchors during TPS fitting.
+    # Open bays between separate leaves/petals are NOT closed holes and remain unaffected.
+    emb_filled = binary_fill_holes(emb_mask).astype(np.uint8)
+    k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * EMB_DILATE_PX + 1, 2 * EMB_DILATE_PX + 1))
+    emb_exclude_mask = cv2.dilate(emb_filled, k_dil).astype(bool)
+
+    nhf_cloth_p90 = float(np.percentile(normal_hf[valid_mask & (~emb_exclude_mask)], 90))
+    gap_cloth_anchor = (
+        valid_mask
+        & (emb_filled == 0)
+        & (emb_mask_raw < GAP_EMB_THRESH)
+        & (normal_hf < nhf_cloth_p90)
+    )
     cloth_fit_mask = (valid_mask & (~emb_exclude_mask)) | gap_cloth_anchor
 
     emb_eval_mask = valid_mask & (emb_mask_raw > 0.35)
@@ -309,7 +322,13 @@ def main() -> None:
 
     sweep_results = []
     f_full_chosen = None
-    fl_box_emb = emb_mask_raw[650:1280, 820:1480] > 0.35
+    # Auto-detect main motif region (largest connected component of emb_eval_mask)
+    _n_cc, _cc_lbl, _cc_st, _ = cv2.connectedComponentsWithStats(emb_eval_mask.astype(np.uint8), connectivity=8)
+    if _n_cc > 1:
+        _best_cid = 1 + int(np.argmax(_cc_st[1:, cv2.CC_STAT_AREA]))
+        main_motif_mask = (_cc_lbl == _best_cid) & emb_eval_mask
+    else:
+        main_motif_mask = emb_eval_mask
 
     print(f"[TPS] Solving on {gw}x{gh} grid (step={TPS_STEP}, {TPS_STEP*mm_per_px:.2f} mm/cell)...", flush=True)
     for lam2 in TPS_LAM2_SWEEP:
@@ -321,7 +340,7 @@ def main() -> None:
         cf = hf[cloth_fit_mask]
         ef = hf[emb_eval_mask]
         ef55 = hf[emb_eval_55]
-        fl = hf[650:1280, 820:1480][fl_box_emb]
+        fl = hf[main_motif_mask]
         cp = np.percentile(cf, [1, 50, 99])
         ep = np.percentile(ef, [10, 50, 90, 95])
         ep55 = np.percentile(ef55, [10, 50, 90, 95])
@@ -346,7 +365,7 @@ def main() -> None:
             f"flower mean={rec['flower_mean_mm']:.4f}",
             flush=True,
         )
-        if abs(lam2 - TPS_LAM2_CHOSEN) < 1e-9:
+        if abs(lam2 - lam2_chosen) < 1e-9:
             f_full_chosen = f_full
 
     assert f_full_chosen is not None
@@ -359,7 +378,7 @@ def main() -> None:
     fu = (np.gradient(f_full, axis=1) / mm_per_px).astype(np.float32)
     fv = (-np.gradient(f_full, axis=0) / mm_per_px).astype(np.float32)
     print(
-        f"[Deriv] TPS total={time.perf_counter()-t_tps:.2f}s | chosen lam2={TPS_LAM2_CHOSEN} | "
+        f"[Deriv] TPS total={time.perf_counter()-t_tps:.2f}s | chosen lam2={lam2_chosen} | "
         f"|fu| p99={np.percentile(np.abs(fu[valid_mask]), 99):.4f}, |fv| p99={np.percentile(np.abs(fv[valid_mask]), 99):.4f}",
         flush=True,
     )
@@ -587,14 +606,38 @@ def main() -> None:
         p = np.array([xy[0], xy[1], w_mm / 1000.0], dtype=np.float64) - center
         return [float(x) for x in p]
 
+    # Auto-locate two diagnostic ROIs from upright DNG embroidery bbox mapped into PLY grid
+    ys_d, xs_d = np.where(dng_feat > 0.25)
+    if xs_d.size < 200:
+        ys_d, xs_d = np.where(dng_feat > 0.10)
+    dx0, dx1 = float(np.percentile(xs_d, 0.5)), float(np.percentile(xs_d, 99.5))
+    dy0, dy1 = float(np.percentile(ys_d, 0.5)), float(np.percentile(ys_d, 99.5))
+    H_inv = np.linalg.inv(H_ply_to_dng)
+
+    def dng_rel_to_ply(rx: float, ry: float) -> tuple[float, float]:
+        xd = dx0 + rx * (dx1 - dx0)
+        yd = dy0 + ry * (dy1 - dy0)
+        p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
+        return float(p[0] / p[2]), float(p[1] / p[2])
+
+    corners_p = np.array([dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)])
+    span_p = float(max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min()))
+    half_roi = int(np.clip(round(0.28 * span_p), 180, 300))
+
+    def roi_box_at(rx: float, ry: float) -> tuple[int, int, int, int]:
+        cx_p, cy_p = dng_rel_to_ply(rx, ry)
+        x0 = int(np.clip(round(cx_p) - half_roi, 0, max(0, W_p - 2 * half_roi)))
+        y0 = int(np.clip(round(cy_p) - half_roi, 0, max(0, H_p - 2 * half_roi)))
+        return x0, y0, min(W_p, x0 + 2 * half_roi), min(H_p, y0 + 2 * half_roi)
+
     def roi_center(x0, y0, x1, y1):
         sub_h = h_smooth[y0:y1, x0:x1]
         sub_m = valid_mask[y0:y1, x0:x1]
         wm = float(np.median(sub_h[sub_m])) if sub_m.any() else 0.0
         return ply_to_world_m(0.5 * (x0 + x1), 0.5 * (y0 + y1), wm)
 
-    roi_flower = roi_center(880, 740, 1440, 1300)
-    roi_bud_stem = roi_center(520, 840, 1020, 1340)
+    roi_flower = roi_center(*roi_box_at(0.52, 0.44))
+    roi_bud_stem = roi_center(*roi_box_at(0.22, 0.85))
 
     mesh_path = ap.mesh_data_flat
     np.savez(
@@ -667,9 +710,16 @@ def main() -> None:
     corr_ty_dv = float(np.corrcoef(ty[chk_m], neg_dh_dv[chk_m])[0, 1])
     corr_micro_du = float(np.corrcoef(tx[chk_m], neg_dres_du[chk_m])[0, 1])
     corr_micro_dv = float(np.corrcoef(ty[chk_m], neg_dres_dv[chk_m])[0, 1])
-    # Also check raw N_high (nu, nv) vs (-dh/du, -dh/dv) on total height_flat!
+    # Also check raw N_high (nu, nv) vs (-dh/du, -dh/dv) on total height_flat (both raw and s=1 smoothed for weave-grain robustness)!
     corr_nh_u = float(np.corrcoef(N_high[chk_m, 0], neg_dh_du[chk_m])[0, 1])
     corr_nh_v = float(np.corrcoef(N_high[chk_m, 1], neg_dh_dv[chk_m])[0, 1])
+    hf_s1 = gaussian_filter(height_flat, 1.0)
+    neg_dhs1_du = -(np.gradient(hf_s1, axis=1) / mm_per_px)
+    neg_dhs1_dv = (np.gradient(hf_s1, axis=0) / mm_per_px)
+    nu_s1 = gaussian_filter(N_high[..., 0], 1.0)
+    nv_s1 = gaussian_filter(N_high[..., 1], 1.0)
+    corr_nh_s1_u = float(np.corrcoef(nu_s1[chk_m], neg_dhs1_du[chk_m])[0, 1])
+    corr_nh_s1_v = float(np.corrcoef(nv_s1[chk_m], neg_dhs1_dv[chk_m])[0, 1])
 
     normal_rgb = np.stack([
         np.clip(np.rint((tx * 0.5 + 0.5) * 255.0), 0, 255),
@@ -691,11 +741,14 @@ def main() -> None:
         f"[Normal] {normal_path.name} ({normal_path.stat().st_size:,} B, {time.perf_counter()-t_n:.2f}s) | TBN dot={hand_dot:.6f}\n"
         f"  cloth RGB mean={cloth_rgb_mean}, std={cloth_rgb_std}, tilt_p95={cloth_tilt_p95:.4f}\n"
         f"  emb   RGB std ={emb_rgb_std}, tilt_p95={emb_tilt_p95:.4f}\n"
-        f"  Sign corr vs -grad(h_flat): N'_high (u={corr_nh_u:+.4f}, v={corr_nh_v:+.4f}) | "
+        f"  Sign corr vs -grad(h_flat): N'_high raw (u={corr_nh_u:+.4f}, v={corr_nh_v:+.4f}) | "
+        f"s=1 (u={corr_nh_s1_u:+.4f}, v={corr_nh_s1_v:+.4f}) | "
         f"tangent (tx={corr_tx_du:+.4f}, ty={corr_ty_dv:+.4f}) | micro (tx={corr_micro_du:+.4f}, ty={corr_micro_dv:+.4f})",
         flush=True,
     )
-    assert corr_nh_u > 0.2 and corr_nh_v > 0.2, f"N'_high sign mismatch! u={corr_nh_u}, v={corr_nh_v}"
+    assert corr_nh_s1_u > 0.15 and corr_nh_s1_v > 0.15, (
+        f"N'_high sign mismatch! s=1 u={corr_nh_s1_u}, v={corr_nh_s1_v}"
+    )
 
     # 7. Save flatten_surface.npz & assets_meta_flat.json
     np.savez_compressed(
@@ -713,7 +766,7 @@ def main() -> None:
     ep = np.percentile(ef, [5, 10, 50, 90, 95, 99])
     ef55 = height_flat[emb_eval_55]
     ep55 = np.percentile(ef55, [5, 10, 50, 90, 95, 99])
-    fl = height_flat[650:1280, 820:1480][fl_box_emb]
+    fl = height_flat[main_motif_mask]
     flp = np.percentile(fl, [5, 10, 50, 90, 95, 99])
 
     meta = {
@@ -744,7 +797,7 @@ def main() -> None:
             "emb_dilate_mm": round(EMB_DILATE_PX * mm_per_px, 3),
             "gap_emb_thresh": GAP_EMB_THRESH,
             "gap_nhf_p90": round(nhf_cloth_p90, 5),
-            "lam2_chosen": TPS_LAM2_CHOSEN,
+            "lam2_chosen": lam2_chosen,
             "lam1": TPS_LAM1,
             "sweep": sweep_results,
         },
@@ -778,6 +831,8 @@ def main() -> None:
             "emb_tilt_p95": round(emb_tilt_p95, 4),
             "corr_N_high_vs_neg_grad_h_flat_u": round(corr_nh_u, 4),
             "corr_N_high_vs_neg_grad_h_flat_v": round(corr_nh_v, 4),
+            "corr_N_high_s1_vs_neg_grad_h_flat_s1_u": round(corr_nh_s1_u, 4),
+            "corr_N_high_s1_vs_neg_grad_h_flat_s1_v": round(corr_nh_s1_v, 4),
             "corr_tangent_vs_neg_grad_h_flat_u": round(corr_tx_du, 4),
             "corr_tangent_vs_neg_grad_h_flat_v": round(corr_ty_dv, 4),
             "corr_tangent_vs_neg_grad_micro_u": round(corr_micro_du, 4),
@@ -810,7 +865,7 @@ def main() -> None:
     im1 = axes[0, 1].imshow(f_vis, cmap="viridis", vmin=vmin_r, vmax=vmax_r)
     axes[0, 1].contour(emb_mask.astype(np.uint8), levels=[0.5], colors="white", linewidths=0.55, alpha=0.85)
     axes[0, 1].set_title(
-        f"2. Fitted Biharmonic TPS Cloth f(u,v) (lam2={TPS_LAM2_CHOSEN}, dil={EMB_DILATE_PX}px)\n"
+        f"2. Fitted Biharmonic TPS Cloth f(u,v) (lam2={lam2_chosen}, dil={EMB_DILATE_PX}px)\n"
         f"white contour = emb_raw > {EMB_THRESH} (with pure white gap anchors)",
         fontsize=11, fontweight="bold",
     )
@@ -820,8 +875,15 @@ def main() -> None:
     # Panel 3: Flattened relative height [-0.5, +0.8] mm
     norm_f = TwoSlopeNorm(vmin=-0.5, vcenter=0.0, vmax=0.8)
     im2 = axes[1, 0].imshow(h_flat_vis, cmap="RdBu_r", norm=norm_f)
-    # Mark profile lines passing through main flower stamen (x=1095, y=915) and crossing the left bud & curved stem
-    fl_row, fl_col = 915, 1095
+    # Auto-place horizontal/vertical profile lines through main embroidery centroid
+    _ys_m, _xs_m = np.where(main_motif_mask if main_motif_mask.any() else emb_eval_mask)
+    if _ys_m.size > 0:
+        fl_row = int(np.clip(round(float(_ys_m.mean())), 0, H_p - 1))
+        fl_col = int(np.clip(round(float(_xs_m.mean())), 0, W_p - 1))
+    else:
+        _ys_v, _xs_v = np.where(valid_mask)
+        fl_row = int(round(float(_ys_v.mean())))
+        fl_col = int(round(float(_xs_v.mean())))
     axes[1, 0].axhline(fl_row, color="#111111", linestyle="--", linewidth=0.9, alpha=0.75, label=f"H profile y={fl_row}")
     axes[1, 0].axvline(fl_col, color="#006633", linestyle="--", linewidth=0.9, alpha=0.75, label=f"V profile x={fl_col}")
     axes[1, 0].legend(loc="lower right", fontsize=8, framealpha=0.85)

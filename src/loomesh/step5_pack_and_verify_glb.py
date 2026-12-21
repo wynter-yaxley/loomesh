@@ -514,8 +514,8 @@ def main() -> None:
     panels = [
         (p1, 0, 0, f"1. GLB TOP OVERVIEW ({verify_info['verts']}V {verify_info['faces']}F)"),
         (p2, pw + gap, 0, "2. GLB 45-DEG OBLIQUE (FOLDS + SILK GLOSS)"),
-        (p3, 0, ph + hdr_h + gap, "3. FLOWER/STAMEN (RAKE AZ145 EL16 - FROM LEFT-TOP)"),
-        (p4, pw + gap, ph + hdr_h + gap, "4. BUD/ARCH STEM (RAKE AZ145 EL16 - FROM LEFT-TOP)"),
+        (p3, 0, ph + hdr_h + gap, "3. MAIN MOTIF (RAKE AZ145 EL16 - FROM LEFT-TOP)"),
+        (p4, pw + gap, ph + hdr_h + gap, "4. DETAIL ROI (RAKE AZ145 EL16 - FROM LEFT-TOP)"),
     ]
     for arr, ox, oy, label in panels:
         sheet[oy + hdr_h : oy + hdr_h + ph, ox : ox + pw] = np.clip(arr, 0.0, 1.0)

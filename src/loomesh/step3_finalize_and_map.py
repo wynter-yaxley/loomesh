@@ -229,12 +229,46 @@ for k, v in metrics.items():
 chosen_mode = "homog_plus_rbf"
 print(f">>> FINAL CHOSEN MODE: {chosen_mode}", flush=True)
 
-regions = [
-    ("Main flower & stamen",      880,  740, 1440, 1300),
-    ("Arch stem & flower bud",    520,  840, 1020, 1340),
-    ("Left two leaves (bottom)",  740, 1220, 1220, 1660),
-    ("Right leaf cluster & stem", 1100, 300, 1720,  920),
-]
+def auto_regions_from_dng_feat(dng_feat_arr, H_ply2dng, wp, hp):
+    """Build 4 non-overlapping diagnostic ROIs in PLY grid space from aligned upright DNG bbox."""
+    ys_d, xs_d = np.where(dng_feat_arr > 0.25)
+    if xs_d.size < 200:
+        ys_d, xs_d = np.where(dng_feat_arr > 0.10)
+    dx0, dx1 = float(np.percentile(xs_d, 0.5)), float(np.percentile(xs_d, 99.5))
+    dy0, dy1 = float(np.percentile(ys_d, 0.5)), float(np.percentile(ys_d, 99.5))
+    H_inv = np.linalg.inv(H_ply2dng)
+
+    def dng_to_ply(xd, yd):
+        p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
+        return float(p[0] / p[2]), float(p[1] / p[2])
+
+    # Measure motif span in PLY grid to size square closeup windows nicely
+    corners_p = np.array([
+        dng_to_ply(dx0, dy0), dng_to_ply(dx1, dy0),
+        dng_to_ply(dx1, dy1), dng_to_ply(dx0, dy1),
+    ])
+    span_p = float(max(corners_p[:, 0].max() - corners_p[:, 0].min(),
+                       corners_p[:, 1].max() - corners_p[:, 1].min()))
+    half = int(np.clip(round(0.28 * span_p), 180, 320))
+
+    specs = [
+        ("Motif center",         0.52, 0.44),
+        ("Left stem & upper",    0.20, 0.44),
+        ("Bottom-left detail",   0.22, 0.85),
+        ("Right body & top",     0.78, 0.30),
+    ]
+    out = []
+    for name, rx, ry in specs:
+        cx_p, cy_p = dng_to_ply(dx0 + rx * (dx1 - dx0), dy0 + ry * (dy1 - dy0))
+        x0 = int(np.clip(round(cx_p) - half, 0, max(0, wp - 2 * half)))
+        y0 = int(np.clip(round(cy_p) - half, 0, max(0, hp - 2 * half)))
+        x1 = min(wp, x0 + 2 * half)
+        y1 = min(hp, y0 + 2 * half)
+        out.append((name, x0, y0, x1, y1))
+    return out
+
+
+regions = auto_regions_from_dng_feat(dng_feat, H_ply_to_dng, W_p, H_p)
 print("\n[Per-region edge NCC & mean shift]", flush=True)
 for rname, x0, y0, x1, y1 in regions:
     rm = inner_clean[y0:y1, x0:x1]

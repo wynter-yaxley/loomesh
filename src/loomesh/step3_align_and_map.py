@@ -109,78 +109,73 @@ def rotate_with_affine(img, angle_deg):
     rot = cv2.warpAffine(img, M, (nw, nh), flags=cv2.INTER_LINEAR, borderValue=0.0)
     return rot, M
 
-def coarse_search_pair(dng_f, ply_f, label, coarse_w=260):
+def coarse_search_dng_in_ply(dng_f, ply_f, label, p_s=0.18):
+    """Search clean cropped DNG motif inside PLY feature map using masked integral-image guard.
+
+    Robust against large noisy cloth regions in PLY (e.g. fabric weave noise) and wide scale ratios.
+    """
     ts = time.time()
-    s_d = coarse_w / float(W_d)
-    dw = int(round(W_d * s_d))
-    dh = int(round(H_d * s_d))
-    scene = cv2.resize(dng_f, (dw, dh), interpolation=cv2.INTER_AREA)
-    scene = cv2.GaussianBlur(scene, (0, 0), 1.6)
-    scene_pos = np.clip(scene, 0.0, None).astype(np.float32)
+    # Crop tightly around DNG motif using robust bbox of dng_feat (not the edge/noise map)
+    pad_d = 40
+    dx0 = max(0, db[0] - pad_d)
+    dy0 = max(0, db[1] - pad_d)
+    dx1 = min(W_d, db[2] + pad_d)
+    dy1 = min(H_d, db[3] + pad_d)
+    d_crop = dng_f[dy0:dy1, dx0:dx1].astype(np.float32)
+    dng_cx = dx0 + (d_crop.shape[1] - 1) / 2.0
+    dng_cy = dy0 + (d_crop.shape[0] - 1) / 2.0
 
-    pad_p = 30
-    px0 = max(0, pb[0] - pad_p)
-    py0 = max(0, pb[1] - pad_p)
-    px1 = min(W_p, pb[2] + pad_p)
-    py1 = min(H_p, pb[3] + pad_p)
-    ply_crop = ply_f[py0:py1, px0:px1]
-    ch, cw = ply_crop.shape
-    ply_cx = px0 + (cw - 1) / 2.0
-    ply_cy = py0 + (ch - 1) / 2.0
+    p_small = cv2.GaussianBlur(
+        cv2.resize(ply_f, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA),
+        (0, 0), 1.0,
+    ).astype(np.float32)
+    inn_s = (
+        cv2.resize(inner_clean.astype(np.float32), (p_small.shape[1], p_small.shape[0]), interpolation=cv2.INTER_AREA)
+        > 0.9
+    )
+    ii_s = cv2.integral(p_small, sdepth=cv2.CV_64F)
+    ii_sq = cv2.integral(p_small * p_small, sdepth=cv2.CV_64F)
+    ii_m = cv2.integral(inn_s.astype(np.float64), sdepth=cv2.CV_64F)
+    d_sb = cv2.resize(d_crop, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
 
-    scales = np.geomspace(0.75 * s_est, 1.90 * s_est, 15)
+    # Broad physical scale sweep (dng_px / ply_px) covering typical macro & telephoto rigs
+    scales = np.geomspace(0.65, 2.20, 26)
     angles = np.arange(0, 360, 5, dtype=np.float32)
-    max_dim = int(np.ceil(np.hypot(cw, ch) * scales[-1] * s_d))
-    pad = max_dim // 2 + 12
-    scene_pad = np.pad(scene_pos, ((pad, pad), (pad, pad)), mode="constant", constant_values=0.0)
-
-    # Integral images for zero-variance guard
-    ii_s = cv2.integral(scene_pad, sdepth=cv2.CV_64F)
-    ii_sq = cv2.integral(scene_pad * scene_pad, sdepth=cv2.CV_64F)
-    min_std_thresh = max(1e-3, 0.15 * float(np.std(scene_pos)))
-
-    dx0_s = db[0] * s_d + pad
-    dy0_s = db[1] * s_d + pad
-    dx1_s = db[2] * s_d + pad
-    dy1_s = db[3] * s_d + pad
 
     results = []
     for flip in [False, True]:
-        base = cv2.flip(ply_crop, 1) if flip else ply_crop
+        base = cv2.flip(d_sb, 1) if flip else d_sb
         for sc in scales:
-            f_sc = sc * s_d
-            tw = max(12, int(round(cw * f_sc)))
-            th = max(12, int(round(ch * f_sc)))
-            tmpl0 = cv2.resize(base, (tw, th), interpolation=cv2.INTER_AREA)
-            tmpl0 = cv2.GaussianBlur(tmpl0, (0, 0), 1.6)
+            f_inv = 1.0 / float(sc)
+            tw = max(16, int(round(base.shape[1] * f_inv)))
+            th = max(16, int(round(base.shape[0] * f_inv)))
+            if tw >= p_small.shape[1] or th >= p_small.shape[0]:
+                continue
+            tmpl0 = cv2.GaussianBlur(
+                cv2.resize(base, (tw, th), interpolation=cv2.INTER_AREA),
+                (0, 0), 1.0,
+            ).astype(np.float32)
             for ang in angles:
                 rot, _ = rotate_with_affine(tmpl0, float(ang))
                 rh, rw = rot.shape
-                if rh >= scene_pad.shape[0] or rw >= scene_pad.shape[1]:
+                if rh >= p_small.shape[0] or rw >= p_small.shape[1]:
                     continue
                 if float(np.std(rot)) < 1e-4:
                     continue
-                res = cv2.matchTemplate(scene_pad, rot, cv2.TM_CCOEFF_NORMED)
-                r_h, r_w = res.shape
-                x_lo = max(0, int(dx0_s - rw / 2.0))
-                x_hi = min(r_w, int(dx1_s - rw / 2.0) + 1)
-                y_lo = max(0, int(dy0_s - rh / 2.0))
-                y_hi = min(r_h, int(dy1_s - rh / 2.0) + 1)
-                if x_hi <= x_lo or y_hi <= y_lo:
-                    continue
-                sub = np.nan_to_num(res[y_lo:y_hi, x_lo:x_hi], nan=-1.0, posinf=-1.0, neginf=-1.0)
-                _, max_val, _, max_loc = cv2.minMaxLoc(sub)
-                gx = max_loc[0] + x_lo
-                gy = max_loc[1] + y_lo
+                res = cv2.matchTemplate(p_small, rot, cv2.TM_CCOEFF_NORMED)
+                m_sum = ii_m[rh:, rw:] - ii_m[:-rh, rw:] - ii_m[rh:, :-rw] + ii_m[:-rh, :-rw]
                 area = float(rw * rh)
-                s1 = ii_s[gy + rh, gx + rw] - ii_s[gy, gx + rw] - ii_s[gy + rh, gx] + ii_s[gy, gx]
-                s2 = ii_sq[gy + rh, gx + rw] - ii_sq[gy, gx + rw] - ii_sq[gy + rh, gx] + ii_sq[gy, gx]
-                var = max(0.0, s2 / area - (s1 / area) ** 2)
-                if np.sqrt(var) < 0.05 * min_std_thresh:
+                s1 = ii_s[rh:, rw:] - ii_s[:-rh, rw:] - ii_s[rh:, :-rw] + ii_s[:-rh, :-rw]
+                s2 = ii_sq[rh:, rw:] - ii_sq[:-rh, rw:] - ii_sq[rh:, :-rw] + ii_sq[:-rh, :-rw]
+                std = np.sqrt(np.maximum(0.0, s2 / area - (s1 / area) ** 2))
+                valid = (m_sum >= 0.70 * area) & (std > 0.04)
+                sub = np.where(valid, np.nan_to_num(res, nan=-1.0), -1.0).astype(np.float32)
+                _, max_val, _, max_loc = cv2.minMaxLoc(sub)
+                if max_val < 0.0:
                     continue
-                tx_d = (gx - pad + (rw - 1) / 2.0) / s_d
-                ty_d = (gy - pad + (rh - 1) / 2.0) / s_d
-                results.append((float(max_val), bool(flip), float(ang), float(sc), tx_d, ty_d, ply_cx, ply_cy))
+                pcx = (max_loc[0] + (rw - 1) / 2.0) / p_s
+                pcy = (max_loc[1] + (rh - 1) / 2.0) / p_s
+                results.append((float(max_val), bool(flip), float(ang), float(sc), pcx, pcy, dng_cx, dng_cy))
 
     results.sort(key=lambda x: x[0], reverse=True)
     distinct = []
@@ -192,61 +187,68 @@ def coarse_search_pair(dng_f, ply_f, label, coarse_w=260):
     gap = distinct[0][0] - distinct[1][0] if len(distinct) >= 2 else 0.0
     print(f"[Coarse {label}] ({time.time()-ts:.2f}s) gap12={gap:.4f}", flush=True)
     for i, d in enumerate(distinct, 1):
-        print(f"  #{i}: ncc={d[0]:.4f} flip={str(d[1]):5s} ang={d[2]:5.1f} scale={d[3]:.4f} dng_c=({d[4]:.1f},{d[5]:.1f})", flush=True)
-    return distinct, gap, (px0, py0, cw, ch)
+        print(f"  #{i}: ncc={d[0]:.4f} flip={str(d[1]):5s} ang_d2p={d[2]:5.1f} scale(d/p)={d[3]:.4f} ply_c=({d[4]:.1f},{d[5]:.1f})", flush=True)
+    return distinct, gap, (dx0, dy0, d_crop.shape[1], d_crop.shape[0])
 
+# Combine normal_hf with |height_hp| to suppress flat cloth-weave noise during coarse search
+# (weave noise has high normal_hf variance but ~5x smaller |height_hp| than real embroidery stitches)
+hhp_abs = np.abs(np.where(inner_clean, height_hp, 0.0)).astype(np.float32)
+hhp_p99 = float(np.percentile(hhp_abs[inner_clean], 99.5))
+ply_hhp = np.clip(hhp_abs / max(hhp_p99, 1e-6), 0.0, 1.0).astype(np.float32)
+ply_coarse = np.clip(0.45 * ply_sub + 0.55 * ply_hhp, 0.0, 1.0).astype(np.float32)
 candidates = [
-    ("dng_solid vs ply_sub", dng_feat, ply_sub),
-    ("dng_mix55 vs ply_sub", dng_mix, ply_sub),
-    ("dng_mix37 vs ply_sub", dng_mix37, ply_sub),
-    ("dng_edge vs ply_sub", dng_edge, ply_sub),
+    ("dng_mix37 vs ply_nhf_hhp", dng_mix37, ply_coarse),
+    ("dng_mix55 vs ply_nhf_hhp", dng_mix, ply_coarse),
+    ("dng_solid vs ply_nhf_hhp", dng_feat, ply_coarse),
+    ("dng_edge vs ply_nhf_hhp", dng_edge, ply_coarse),
 ]
 
 best_combo = None
 for lbl, df, pf in candidates:
-    dist, gap, crop_info = coarse_search_pair(df, pf, lbl, coarse_w=260)
-    if best_combo is None or dist[0][0] > best_combo[1][0][0]:
+    dist, gap, crop_info = coarse_search_dng_in_ply(df, pf, lbl, p_s=0.18)
+    if dist and (best_combo is None or dist[0][0] > best_combo[1][0][0]):
         best_combo = (lbl, dist, df, pf, crop_info, gap)
 
 best_lbl, best_dist, best_df, best_pf, crop_info, best_gap = best_combo
 top = best_dist[0]
 print(f"\n>>> Best coarse combo: {best_lbl} | ncc={top[0]:.4f} gap={best_gap:.4f}", flush=True)
 
-def refine_coarse(dng_f, ply_f, top_cand, crop_info, fine_w=480):
+def refine_coarse(dng_f, ply_f, top_cand, crop_info, p_s=0.30):
     ts = time.time()
-    _, flip, ang0, sc0, tx0, ty0, ply_cx, ply_cy = top_cand
-    px0, py0, cw, ch = crop_info
-    ply_crop = ply_f[py0:py0 + ch, px0:px0 + cw]
-    base = cv2.flip(ply_crop, 1) if flip else ply_crop
+    _, flip, ang0, sc0, pcx0, pcy0, dng_cx, dng_cy = top_cand
+    dx0, dy0, cw, ch = crop_info
+    d_crop = dng_f[dy0:dy0 + ch, dx0:dx0 + cw].astype(np.float32)
+    base = cv2.flip(d_crop, 1) if flip else d_crop
 
-    s_d = fine_w / float(W_d)
-    dw = int(round(W_d * s_d))
-    dh = int(round(H_d * s_d))
-    scene = cv2.GaussianBlur(cv2.resize(dng_f, (dw, dh), interpolation=cv2.INTER_AREA), (0, 0), 1.8)
-    scene_pos = np.clip(scene, 0.0, None).astype(np.float32)
-    scales = sc0 * np.linspace(0.92, 1.08, 9)
-    angles = ang0 + np.arange(-6, 7, 1, dtype=np.float32)
-
-    max_dim = int(np.ceil(np.hypot(cw, ch) * scales[-1] * s_d))
-    pad = max_dim // 2 + 12
-    scene_pad = np.pad(scene_pos, ((pad, pad), (pad, pad)), mode="constant", constant_values=0.0)
-    win_r = int(round(120 * s_d)) + 10
+    p_small = cv2.GaussianBlur(
+        cv2.resize(ply_f, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA),
+        (0, 0), 1.2,
+    ).astype(np.float32)
+    d_sb = cv2.resize(base, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
+    scales = sc0 * np.linspace(0.90, 1.12, 12)
+    angles = ang0 + np.arange(-8, 9, 1, dtype=np.float32)
+    win_r = int(round(120 * p_s)) + 10
 
     best = None
     for sc in scales:
-        f_sc = sc * s_d
-        tw = max(16, int(round(cw * f_sc)))
-        th = max(16, int(round(ch * f_sc)))
-        tmpl0 = cv2.GaussianBlur(cv2.resize(base, (tw, th), interpolation=cv2.INTER_AREA), (0, 0), 1.8)
+        f_inv = 1.0 / float(sc)
+        tw = max(16, int(round(d_sb.shape[1] * f_inv)))
+        th = max(16, int(round(d_sb.shape[0] * f_inv)))
+        if tw >= p_small.shape[1] or th >= p_small.shape[0]:
+            continue
+        tmpl0 = cv2.GaussianBlur(
+            cv2.resize(d_sb, (tw, th), interpolation=cv2.INTER_AREA),
+            (0, 0), 1.2,
+        ).astype(np.float32)
         for ang in angles:
             rot, _ = rotate_with_affine(tmpl0, float(ang) % 360.0)
             rh, rw = rot.shape
-            if rh >= scene_pad.shape[0] or rw >= scene_pad.shape[1]:
+            if rh >= p_small.shape[0] or rw >= p_small.shape[1]:
                 continue
-            res = cv2.matchTemplate(scene_pad, rot, cv2.TM_CCOEFF_NORMED)
+            res = cv2.matchTemplate(p_small, rot, cv2.TM_CCOEFF_NORMED)
             r_h, r_w = res.shape
-            cx_exp = tx0 * s_d + pad - (rw - 1) / 2.0
-            cy_exp = ty0 * s_d + pad - (rh - 1) / 2.0
+            cx_exp = pcx0 * p_s - (rw - 1) / 2.0
+            cy_exp = pcy0 * p_s - (rh - 1) / 2.0
             x_lo = max(0, int(cx_exp - win_r))
             x_hi = min(r_w, int(cx_exp + win_r) + 1)
             y_lo = max(0, int(cy_exp - win_r))
@@ -258,23 +260,25 @@ def refine_coarse(dng_f, ply_f, top_cand, crop_info, fine_w=480):
             if best is None or max_val > best[0]:
                 gx = max_loc[0] + x_lo
                 gy = max_loc[1] + y_lo
-                tx_d = (gx - pad + (rw - 1) / 2.0) / s_d
-                ty_d = (gy - pad + (rh - 1) / 2.0) / s_d
-                best = (float(max_val), bool(flip), float(ang) % 360.0, float(sc), tx_d, ty_d, ply_cx, ply_cy)
-    print(f"[Coarse Fine] ({time.time()-ts:.2f}s) ncc={best[0]:.4f} flip={best[1]} ang={best[2]:.2f} scale={best[3]:.4f} dng_c=({best[4]:.1f},{best[5]:.1f})", flush=True)
+                pcx = (gx + (rw - 1) / 2.0) / p_s
+                pcy = (gy + (rh - 1) / 2.0) / p_s
+                best = (float(max_val), bool(flip), float(ang) % 360.0, float(sc), pcx, pcy, dng_cx, dng_cy)
+    print(f"[Coarse Fine] ({time.time()-ts:.2f}s) ncc={best[0]:.4f} flip={best[1]} ang_d2p={best[2]:.2f} scale(d/p)={best[3]:.4f} ply_c=({best[4]:.1f},{best[5]:.1f})", flush=True)
     return best
 
-fine_c = refine_coarse(best_df, best_pf, top, crop_info, fine_w=480)
+fine_c = refine_coarse(best_df, best_pf, top, crop_info, p_s=0.30)
 
 def build_initial_H(cand):
-    _, flip, ang_deg, sc, tx_d, ty_d, ply_cx, ply_cy = cand
-    T1 = np.array([[1, 0, -ply_cx], [0, 1, -ply_cy], [0, 0, 1]], dtype=np.float64)
+    _, flip, ang_d2p, sc, pcx, pcy, dng_cx, dng_cy = cand
+    T1 = np.array([[1, 0, -dng_cx], [0, 1, -dng_cy], [0, 0, 1]], dtype=np.float64)
     F = np.array([[-1 if flip else 1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)
-    S = np.array([[sc, 0, 0], [0, sc, 0], [0, 0, 1]], dtype=np.float64)
-    M2 = cv2.getRotationMatrix2D((0.0, 0.0), ang_deg, 1.0)
+    S = np.array([[1.0 / sc, 0, 0], [0, 1.0 / sc, 0], [0, 0, 1]], dtype=np.float64)
+    M2 = cv2.getRotationMatrix2D((0.0, 0.0), ang_d2p, 1.0)
     R = np.vstack([M2, [0, 0, 1]])
-    T2 = np.array([[1, 0, tx_d], [0, 1, ty_d], [0, 0, 1]], dtype=np.float64)
-    return T2 @ R @ S @ F @ T1
+    T2 = np.array([[1, 0, pcx], [0, 1, pcy], [0, 0, 1]], dtype=np.float64)
+    H_d2p = T2 @ R @ S @ F @ T1
+    H_p2d = np.linalg.inv(H_d2p)
+    return H_p2d / H_p2d[2, 2]
 
 H_init = build_initial_H(fine_c)
 
@@ -331,14 +335,27 @@ def run_ecc_pyramid(ply_f, dng_f, mask_b, H_start, label):
         H_lvl /= H_lvl[2, 2]
 
         crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iters, eps)
+        # In OpenCV 5.1, findTransformECC inputMask has the shape of inputImage (d_lvl), NOT templateImage (p_lvl).
+        # Also soft-mask p_lvl to the warped motif ROI so flat cloth-weave noise cannot pull the homography.
+        d_mask_lvl = cv2.resize((dng_feat > 0.08).astype(np.uint8), (dw, dh), interpolation=cv2.INTER_NEAREST)
+        r_d = max(12, int(round(65 * s_d)))
+        d_mask_dil = cv2.dilate(d_mask_lvl, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_d + 1, 2 * r_d + 1)))
+        ecc_mask = (d_mask_dil > 0).astype(np.uint8) * 255
+        if (ecc_mask > 0).sum() < 500:
+            ecc_mask = None
+        w_dng_m = cv2.warpPerspective(
+            d_mask_dil, H_lvl, (pw, ph),
+            flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP, borderValue=0,
+        )
+        p_lvl_ecc = p_lvl * (w_dng_m > 0).astype(np.float32)
         try:
             if mtype == cv2.MOTION_AFFINE:
                 W_mat = H_lvl[:2, :].astype(np.float32)
-                cc, W_out = cv2.findTransformECC(p_lvl, d_lvl, W_mat, mtype, crit, None, 5)
+                cc, W_out = cv2.findTransformECC(p_lvl_ecc, d_lvl, W_mat, mtype, crit, ecc_mask, 5)
                 H_new_lvl = np.vstack([W_out.astype(np.float64), [0, 0, 1]])
             else:
                 W_mat = H_lvl.astype(np.float32)
-                cc, W_out = cv2.findTransformECC(p_lvl, d_lvl, W_mat, mtype, crit, None, 5)
+                cc, W_out = cv2.findTransformECC(p_lvl_ecc, d_lvl, W_mat, mtype, crit, ecc_mask, 5)
                 H_new_lvl = W_out.astype(np.float64)
             H_cand = np.linalg.inv(Sd) @ H_new_lvl @ Sp
             H_cand /= H_cand[2, 2]
@@ -350,29 +367,30 @@ def run_ecc_pyramid(ply_f, dng_f, mask_b, H_start, label):
     return H_cur
 
 print("\n[Step B] Running multi-scale ECC...", flush=True)
-H_a = run_ecc_pyramid(ply_sub, dng_mix, inner_clean, H_init, "mix55/ply_sub")
-H_b = run_ecc_pyramid(ply_sub, dng_mix37, inner_clean, H_init, "mix37/ply_sub")
+H_a = run_ecc_pyramid(ply_coarse, dng_mix, inner_clean, H_init, "mix55/ply_nhf_hhp")
+H_b = run_ecc_pyramid(ply_coarse, dng_mix37, inner_clean, H_init, "mix37/ply_nhf_hhp")
 H_c = run_ecc_pyramid(ply_sub, dng_feat, inner_clean, H_init, "solid/ply_sub")
 
 def eval_H(H, name):
     w_s = warp_dng_to_ply(dng_feat, H)
     w_m = warp_dng_to_ply(dng_mix, H)
     w_e = warp_dng_to_ply(dng_edge, H)
-    emb = ((ply_sub > 0.12) | (w_s > 0.12)) & inner_clean
+    emb = cv2.dilate((w_s > 0.12).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))).astype(bool) & inner_clean
     n_solid = ncc_score(ply_sub, w_s, inner_clean)
     n_mix = ncc_score(ply_sub, w_m, inner_clean)
     n_edge = ncc_score(ply_sub, w_e, inner_clean)
     n_emb_mix = ncc_score(ply_sub, w_m, emb)
     n_emb_solid = ncc_score(ply_sub, w_s, emb)
-    print(f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: solid={n_emb_solid:.4f} mix={n_emb_mix:.4f}", flush=True)
-    return dict(n_solid=n_solid, n_mix=n_mix, n_edge=n_edge, n_emb_mix=n_emb_mix, n_emb_solid=n_emb_solid)
+    n_emb_edge = ncc_score(ply_sub, w_e, emb)
+    print(f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: solid={n_emb_solid:.4f} mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}", flush=True)
+    return dict(n_solid=n_solid, n_mix=n_mix, n_edge=n_edge, n_emb_mix=n_emb_mix, n_emb_solid=n_emb_solid, n_emb_edge=n_emb_edge)
 
 ev_a = eval_H(H_a, "H_a(mix55)")
 ev_b = eval_H(H_b, "H_b(mix37)")
 ev_c = eval_H(H_c, "H_c(solid)")
 
 cands_H = [("H_a(mix55)", H_a, ev_a), ("H_b(mix37)", H_b, ev_b), ("H_c(solid)", H_c, ev_c)]
-cands_H.sort(key=lambda x: x[2]["n_mix"] + x[2]["n_edge"], reverse=True)
+cands_H.sort(key=lambda x: x[2]["n_emb_mix"] + x[2]["n_emb_edge"], reverse=True)
 chosen_H_name, H_ply_to_dng, ev_H = cands_H[0]
 print(f">>> Chosen Homography: {chosen_H_name}", flush=True)
 
