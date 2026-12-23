@@ -1,0 +1,96 @@
+# LooMesh
+
+[English](README.md) | 简体中文
+
+*Where the loom meets the mesh.*
+
+LooMesh 是一套面向刺绣与传统纺织类文化遗产的开源三维数字化管线。项目将工业级**高精度三维白模扫描（`.ply`）**与消费级**16-bit RAW 实拍影像（`.dng`）**跨模态自动配准融合，在通过遮罩双调和曲面展平消除底布宏观褶皱的同时完整保留丝线微观针脚浮雕，并一键产出科研级彩色/展平网格与轻量化 PBR `GLB` / `.blend` 展示资产。
+
+![展平版 GLB Cycles 四视角 3D 渲染效果](docs/assets/flattened_glb_render.jpg)
+
+## 核心特性
+
+- **工业 3D 白模 + 16-bit RAW 跨模态色彩融合** — 科学显影线性 DNG RAW 数据（自动兼容 `OpcodeList2` 镜头暗角校正与 `rawpy` 多品牌 16-bit 解码、白平衡及色彩管理），将高保真丝线色彩精准映射至千万级工业 `.ply` 三维几何。
+- **抗褶皱高频法线自动配准** — 不依赖原始模型颜色，从三维扫描中提取带通高频法线与相对高度浮雕特征以抑制宏观布面褶皱，结合全局粗搜（手性 × 360° × 多尺度）、多尺度 ECC 单应性精化及稀疏块 NCC + 强正则 RBF 平滑非刚性微调，实现亚毫米级边缘咬合。
+- **遮罩双调和底布展平（保留微观针脚）** — 剔除刺绣区域，仅在纯底布锚点上求解加权双调和薄板样条（TPS）参考曲面并同步校正顶点法向，在彻底拉平宏观大褶皱的同时完整保留刺绣针脚立体起伏：
+  - 底布高度标准差 `std`：**1.725 mm → 0.019 mm**（压平约 **88.7×**）
+  - 底布峰谷差 `p99–p1`：**7.986 mm → 0.107 mm**（压平约 **74.4×**）
+- **科研存档与 Web 展示双轨导出** — 同步输出全量科研级彩色/展平 `.ply`、无接缝烘焙 PBR 贴图（`albedo`、`normal`、`roughness`）、自包含 `.blend` 工程，以及经无头 Blender 自动回导验证的轻量化 `.glb` 模型与多视角质检图。
+
+## 效果与质检展示
+
+### 亚毫米级跨模态对齐（纯单应性 vs. 强正则平滑 RBF）
+
+![1:1 局部对齐对比](docs/assets/closeup_alignment.jpg)
+
+### 底布褶皱展平定量诊断
+
+![底布展平诊断图](docs/assets/flatten_qa.jpg)
+
+## 安装
+
+需要 **Python ≥ 3.10**。无头 **Blender**（加入 `PATH` 或通过环境变量 `BLENDER_BIN` 指定）为可选依赖，仅在执行 `--render`、`--assets` 与 `--flatten` 的 Blender 打包/渲染验证步骤时需要。
+
+```bash
+git clone https://github.com/wynter-yaxley/loomesh.git
+cd loomesh
+pip install -e .
+```
+
+## 快速开始
+
+在作品目录的 `raw/` 子文件夹中放入一份三维扫描文件（`.ply`）和一份 RAW 照片（`.dng`），即可运行管线：
+
+```bash
+# 仅检查解析后的路径与执行命令，不实际运行
+loomesh --artifact-dir ./artifact --render --assets --flatten --dry-run
+
+# 运行核心 DNG → PLY 跨模态上色流程（Step 1–3）
+loomesh --artifact-dir ./artifact
+
+# 运行完整流水线：包含 Blender 质检渲染、GLB 导出与底布展平（Step 1–6）
+loomesh --artifact-dir ./artifact --render --assets --flatten
+```
+
+支持的环境变量覆盖项：
+
+- `LOOMESH_ARTIFACT_DIR` — 默认作品根目录（未设置时默认为当前工作目录下的 `./artifact`）。
+- `BLENDER_BIN` — Blender 可执行文件路径（未设置时回退到 `PATH` 中的 `blender`）。
+
+## 作品数据目录规范
+
+`ArtifactPaths` 会自动发现 `raw/` 下首个非 `*_colored.ply` 的扫描文件和 `.dng` 照片（目录为空时默认回退至 `sample.ply` / `sample.dng`）。
+
+```text
+artifact/
+├── raw/            # 原始输入：工业三维扫描 (*.ply) 与 16-bit RAW 照片 (*.dng)
+├── processed/      # 彩色与展平版全量 PLY、自包含 .blend 工程及 textures/
+│   └── textures/   # albedo.png, normal.png, normal_flat.png, roughness.png
+├── preview/        # 导出的轻量化 .glb 模型与 Blender Cycles 质检渲染图
+├── qa/             # 对齐 1:1 特写、展平诊断剖面图与量化报告 JSON
+└── cache/          # 中间计算缓存（numpy/图像），便于单步快速复跑
+```
+
+## 流水线阶段说明
+
+| 阶段 | 脚本 | 功能说明 |
+| :--- | :--- | :--- |
+| 1 | `step1_decode_dng.py` | DNG 科学显影（平坦场去暗角、sRGB 还原）与刺绣前景特征提取 |
+| 2 | `step2_ply_features.py` | PLY 局部右手系投影与带通高频高度/法线浮雕特征提取 |
+| 3a | `step3_align_and_map.py` | 全局粗搜（手性 × 360° × 尺度）与多尺度 ECC 单应性精配准 |
+| 3b | `step3_finalize_and_map.py` | 稀疏块 NCC + 强正则 RBF 非刚性微调与全量 PLY 顶点上色写出 |
+| 4 | `step4_render_3d.py` | 无头 Blender Cycles/EEVEE 2×2 四视角彩色 PLY 质检渲染 |
+| 5a | `step5_build_glb_assets.py` | 烘焙超采样颜色图、切线空间针脚法线图、粗糙度图与 UV 网格数据 |
+| 5b | `step5_pack_and_verify_glb.py` | 在 Blender 中组装 PBR 网格、导出 `.glb`/`.blend` 并清空回导核验 |
+| 6a | `step6_flatten_cloth.py` | 加权双调和底布褶皱展平、法向校正与微观针脚高度保留 |
+| 6b | `step6_pack_and_verify_flat_glb.py` | 在 Blender 中导出展平版 `.glb`/`.blend` 并完成回导渲染验证 |
+
+## 后续路线图（Roadmap）
+
+- [ ] 进一步泛化刺绣前景分割策略，适配深色底布与高复杂纹理织物。
+- [ ] 增加纯 Python `.glb` 导出后端，解除对 Blender 的导出依赖。
+- [ ] 通过可选扩展 `[ai]`（`pip install -e ".[ai]"`）引入基于 Transformer 的针法识别标注与照片本征去影模块。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

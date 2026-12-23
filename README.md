@@ -1,10 +1,10 @@
 # LooMesh
 
+English | [简体中文](README.zh-CN.md)
+
 *Where the loom meets the mesh.*
 
 LooMesh is an open-source digitization pipeline that fuses industrial **3D geometry scans (`.ply`)** with **16-bit RAW photography (`.dng`)** to produce high-fidelity colored meshes, wrinkle-flattened research surfaces, and lightweight PBR GLB / `.blend` assets for embroidery and textile heritage.
-
-> **中文简介**：LooMesh 是一套面向刺绣与织物遗产的跨模态 3D 数字化开源管线，将工业级三维白模扫描（`.ply`）与 16-bit RAW 实拍图（`.dng`）精确配准融合，通过遮罩双调和底布展平在消除宏观褶皱的同时保留微观针法浮雕，并一键导出科研级彩色 PLY 与轻量化 PBR GLB / `.blend` 资产。
 
 ![Flattened GLB Cycles render showcase](docs/assets/flattened_glb_render.jpg)
 
