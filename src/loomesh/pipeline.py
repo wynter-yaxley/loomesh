@@ -227,16 +227,17 @@ def run(task: Plan, *, dry_run=False):
 
     ap = task.paths
     raw = {"ply": ap.raw_ply, "dng": ap.raw_dng}
+    state = ap.root / ".loomesh"
     for p in raw.values():
         if not p.is_file():
             raise FileNotFoundError(p)
+        check_distinct(p, state / "current.json")
         for stage in task.stages:
             for output in stage.outputs:
                 target = ap.root / output
                 if not target.resolve().is_relative_to(ap.root):
                     raise ValueError(f"outside artifact: {output}")
                 check_distinct(p, target)
-    state = ap.root / ".loomesh"
     state.mkdir(parents=True, exist_ok=True)
     with exclusive(state / "writer.lock"):
         return _run_locked(task, raw, state)

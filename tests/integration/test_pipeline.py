@@ -220,3 +220,42 @@ def test_algorithm_and_grid_invalidation(inputs, fake):
     fake.clear()
     run(plan(**inputs, config=PipelineConfig(grid_spacing_mm=0.2)))
     assert fake == ["2", "3a", "3b"]
+
+
+def test_publish_failure_restores_compatibility_paths(inputs, fake, monkeypatch):
+    task = plan(**inputs)
+    run(task)
+    ap = task.paths
+    current = ap.root / ".loomesh/current.json"
+    before = current.read_bytes()
+    ap.colored_ply.write_bytes(b"previous result")
+    original = os.replace
+
+    def fail_pointer(source, target):
+        if Path(target) == current:
+            assert ap.colored_ply.read_bytes() == b"asset"
+            assert ap.flattened_colored_ply.exists()
+            raise OSError("pointer write failed")
+        original(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_pointer)
+        with pytest.raises(OSError, match="pointer write failed"):
+            run(plan(**inputs, targets=["flattened_ply"], force=True))
+    assert current.read_bytes() == before
+    assert ap.colored_ply.read_bytes() == b"previous result"
+    assert not ap.flattened_colored_ply.exists()
+    assert not list((current.parent / "runs").glob("*/current.part"))
+    fake.clear()
+    run(task)
+    assert fake == ["3b"]
+
+
+def test_manifest_cannot_replace_source(inputs, fake):
+    task = plan(**inputs)
+    run(task)
+    current = task.paths.root / ".loomesh/current.json"
+    saved = current.read_bytes()
+    with pytest.raises(ValueError, match="aliases input"):
+        run(plan(**{**inputs, "dng": current}))
+    assert current.read_bytes() == saved

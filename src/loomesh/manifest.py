@@ -1,11 +1,12 @@
 """Verified stage cache and last successful snapshot, scoped to one artifact."""
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 import shutil
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 
 SCHEMA = 1
 
@@ -53,23 +54,35 @@ def reusable(root, record, key, names):
 
 
 def publish(root, workspace, manifest):
-    """Replace compatibility paths individually and publish the snapshot pointer last."""
-    for record in manifest["stages"].values():
-        if record["cached"]:
-            continue
-        for name in record["outputs"]:
-            target = root / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
-                staged = Path(tmp.name)
-            try:
+    """Commit the pointer last. Roll back individual replacements on a reported failure."""
+    with ExitStack() as temporary, ExitStack() as rollback:
+        for record in manifest["stages"].values():
+            if record["cached"]:
+                continue
+            for name in record["outputs"]:
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                folder = Path(temporary.enter_context(TemporaryDirectory(dir=target.parent)))
+                staged, backup = folder / "new", folder / "old"
                 shutil.copyfile(workspace / name, staged)
+                existed = target.exists()
+                if existed:
+                    try:
+                        os.link(target, backup)
+                    except OSError:
+                        shutil.copy2(target, backup)
                 os.replace(staged, target)
-            finally:
-                staged.unlink(missing_ok=True)
-    current = root / ".loomesh/current.json"
-    staged = workspace / "manifest.json"
-    staged.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding="utf8")
-    pointer = current.with_suffix(".part")
-    shutil.copyfile(staged, pointer)
-    os.replace(pointer, current)
+                if existed:
+                    rollback.callback(os.replace, backup, target)
+                else:
+                    rollback.callback(target.unlink, missing_ok=True)
+
+        current = root / ".loomesh/current.json"
+        staged = workspace / "manifest.json"
+        pointer = workspace / "current.part"
+        rollback.callback(staged.unlink, missing_ok=True)
+        staged.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding="utf8")
+        temporary.callback(pointer.unlink, missing_ok=True)
+        shutil.copyfile(staged, pointer)
+        os.replace(pointer, current)
+        rollback.pop_all()
