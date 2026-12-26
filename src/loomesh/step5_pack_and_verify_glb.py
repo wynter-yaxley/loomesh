@@ -23,6 +23,7 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from paths import ArtifactPaths
 
+
 def parse_args() -> argparse.Namespace:
     argv = sys.argv
     argv = argv[argv.index("--") + 1 :] if "--" in argv else []
@@ -30,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
     return p.parse_args(argv)
+
 
 # Compact 5x7 bitmap font (no PIL dependency inside Blender)
 FONT_5X7: dict[str, list[str]] = {
@@ -81,7 +83,9 @@ FONT_5X7: dict[str, list[str]] = {
 }
 
 
-def draw_text(img: np.ndarray, text: str, x0: int, y0: int, scale: int, color: tuple[float, float, float]) -> None:
+def draw_text(
+    img: np.ndarray, text: str, x0: int, y0: int, scale: int, color: tuple[float, float, float]
+) -> None:
     h, w, _ = img.shape
     cx = x0
     col = np.array(color, dtype=np.float32)
@@ -115,7 +119,9 @@ def clear_lights_and_cameras() -> None:
             bpy.data.cameras.remove(c)
 
 
-def build_suxiu_object(mesh_path: Path, albedo_path: Path, rough_path: Path, normal_path: Path) -> bpy.types.Object:
+def build_suxiu_object(
+    mesh_path: Path, albedo_path: Path, rough_path: Path, normal_path: Path
+) -> bpy.types.Object:
     data = np.load(mesh_path)
     verts = data["vertices"].astype(np.float32)
     faces = data["faces"].astype(np.int32)
@@ -198,7 +204,10 @@ def build_suxiu_object(mesh_path: Path, albedo_path: Path, rough_path: Path, nor
     nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
 
     obj.data.materials.append(mat)
-    print(f"[Build] {obj.name}: {len(mesh.vertices):,} verts, {len(mesh.polygons):,} tris, UV='UVMap'", flush=True)
+    print(
+        f"[Build] {obj.name}: {len(mesh.vertices):,} verts, {len(mesh.polygons):,} tris, UV='UVMap'",
+        flush=True,
+    )
     return obj
 
 
@@ -215,7 +224,9 @@ def setup_scene_camera(target: Vector, loc: Vector, lens_mm: float = 55.0) -> bp
     return cam
 
 
-def add_sun(name: str, direction_from: Vector, energy: float, angle_deg: float, color=(1.0, 0.99, 0.97)) -> bpy.types.Object:
+def add_sun(
+    name: str, direction_from: Vector, energy: float, angle_deg: float, color=(1.0, 0.99, 0.97)
+) -> bpy.types.Object:
     ld = bpy.data.lights.new(name, type="SUN")
     ld.energy = energy
     ld.angle = float(np.deg2rad(angle_deg))
@@ -272,7 +283,7 @@ def configure_cycles(width: int, height: int, samples: int = 32) -> str:
             matched = [d for d in prefs.devices if d.type == ct]
             if matched:
                 for d in prefs.devices:
-                    d.use = (d.type == ct)
+                    d.use = d.type == ct
                 scene.cycles.device = "GPU"
                 return f"GPU/{ct} ({matched[0].name})"
         except Exception:
@@ -281,7 +292,9 @@ def configure_cycles(width: int, height: int, samples: int = 32) -> str:
     return "CPU"
 
 
-def render_panel(label: str, target: Vector, loc: Vector, lens_mm: float, light_fn, tmp_dir: Path, idx: int) -> np.ndarray:
+def render_panel(
+    label: str, target: Vector, loc: Vector, lens_mm: float, light_fn, tmp_dir: Path, idx: int
+) -> np.ndarray:
     clear_lights_and_cameras()
     setup_scene_camera(target, loc, lens_mm=lens_mm)
     light_fn()
@@ -303,14 +316,20 @@ def render_panel(label: str, target: Vector, loc: Vector, lens_mm: float, light_
 
 
 def set_lighting_soft():
-    add_sun("SoftKey", Vector((-0.35, -0.35, 0.87)), energy=1.65, angle_deg=32.0, color=(1.0, 0.99, 0.98))
+    add_sun(
+        "SoftKey", Vector((-0.35, -0.35, 0.87)), energy=1.65, angle_deg=32.0, color=(1.0, 0.99, 0.98)
+    )
     add_sun("SoftFill", Vector((0.55, 0.35, 0.75)), energy=0.55, angle_deg=55.0, color=(0.95, 0.97, 1.0))
 
 
 def set_lighting_oblique():
     # Directional 32 deg elevation to show macro cloth folds nicely
-    add_sun("ObliqueKey", Vector((-0.68, -0.52, 0.52)), energy=2.5, angle_deg=8.0, color=(1.0, 0.98, 0.95))
-    add_sun("ObliqueFill", Vector((0.50, 0.50, 0.71)), energy=0.45, angle_deg=45.0, color=(0.90, 0.94, 1.0))
+    add_sun(
+        "ObliqueKey", Vector((-0.68, -0.52, 0.52)), energy=2.5, angle_deg=8.0, color=(1.0, 0.98, 0.95)
+    )
+    add_sun(
+        "ObliqueFill", Vector((0.50, 0.50, 0.71)), energy=0.45, angle_deg=45.0, color=(0.90, 0.94, 1.0)
+    )
 
 
 def set_lighting_rake(az_deg: float, el_deg: float, energy: float = 4.0):
@@ -346,12 +365,14 @@ def inspect_imported_scene() -> dict:
         for n in mat.node_tree.nodes:
             nodes.append(n.type)
             if n.type == "TEX_IMAGE" and n.image is not None:
-                imgs.append({
-                    "name": n.image.name,
-                    "size": list(n.image.size),
-                    "colorspace": n.image.colorspace_settings.name,
-                    "packed": n.image.packed_file is not None,
-                })
+                imgs.append(
+                    {
+                        "name": n.image.name,
+                        "size": list(n.image.size),
+                        "colorspace": n.image.colorspace_settings.name,
+                        "packed": n.image.packed_file is not None,
+                    }
+                )
         mat_info.append({"name": mat.name, "nodes": nodes, "images": imgs})
 
     info = {
@@ -374,6 +395,7 @@ def main() -> None:
     global bpy, Vector
     import bpy
     from mathutils import Vector
+
     global GLB_OUT, BLEND_OUT, RENDER_OUT, REPORT_OUT
     args = parse_args()
     ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
@@ -422,7 +444,10 @@ def main() -> None:
     )
     dt_exp = time.perf_counter() - t_exp
     glb_bytes = GLB_OUT.stat().st_size
-    print(f"[Export GLB] {GLB_OUT} -> {glb_bytes:,} bytes ({glb_bytes/1024/1024:.2f} MB) in {dt_exp:.2f}s", flush=True)
+    print(
+        f"[Export GLB] {GLB_OUT} -> {glb_bytes:,} bytes ({glb_bytes / 1024 / 1024:.2f} MB) in {dt_exp:.2f}s",
+        flush=True,
+    )
 
     # 3. Pack all textures & save self-contained .blend
     t_blend = time.perf_counter()
@@ -430,7 +455,10 @@ def main() -> None:
     bpy.ops.wm.save_as_mainfile(filepath=str(BLEND_OUT), compress=True)
     dt_blend = time.perf_counter() - t_blend
     blend_bytes = BLEND_OUT.stat().st_size
-    print(f"[Save Blend] {BLEND_OUT} -> {blend_bytes:,} bytes ({blend_bytes/1024/1024:.2f} MB) in {dt_blend:.2f}s", flush=True)
+    print(
+        f"[Save Blend] {BLEND_OUT} -> {blend_bytes:,} bytes ({blend_bytes / 1024 / 1024:.2f} MB) in {dt_blend:.2f}s",
+        flush=True,
+    )
 
     # 4. CRITICAL CLOSED-LOOP CHECK: Clear scene -> Re-import GLB
     t_imp = time.perf_counter()

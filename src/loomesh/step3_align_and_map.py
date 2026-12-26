@@ -13,6 +13,7 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from paths import ArtifactPaths
 
+
 def main() -> None:
     _parser = argparse.ArgumentParser(description="Step 3a: Coarse + ECC + flow alignment")
     _parser.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
@@ -38,7 +39,7 @@ def main() -> None:
 
     H_d, W_d = dng_feat.shape
     H_p, W_p = normal_hf.shape
-    print(f"[Load] DNG={W_d}x{H_d}, PLY={W_p}x{H_p} ({time.time()-t_start:.2f}s)", flush=True)
+    print(f"[Load] DNG={W_d}x{H_d}, PLY={W_p}x{H_p} ({time.time() - t_start:.2f}s)", flush=True)
 
     # ---------------------------------------------------------------------------
     # 2. Clean feature construction
@@ -51,7 +52,9 @@ def main() -> None:
     p50 = float(np.percentile(vals_in, 50))
     p90 = float(np.percentile(vals_in, 90))
     p995 = float(np.percentile(vals_in, 99.5))
-    print(f"[PLY normal_hf] inside clean mask: p50={p50:.4f}, p90={p90:.4f}, p99.5={p995:.4f}", flush=True)
+    print(
+        f"[PLY normal_hf] inside clean mask: p50={p50:.4f}, p90={p90:.4f}, p99.5={p995:.4f}", flush=True
+    )
 
     ply_raw = np.where(inner_clean, normal_hf, 0.0).astype(np.float32)
     ply_norm = np.clip(ply_raw / max(p995, 1e-6), 0.0, 1.0).astype(np.float32)
@@ -129,16 +132,23 @@ def main() -> None:
 
         p_small = cv2.GaussianBlur(
             cv2.resize(ply_f, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA),
-            (0, 0), 1.0,
+            (0, 0),
+            1.0,
         ).astype(np.float32)
         inn_s = (
-            cv2.resize(inner_clean.astype(np.float32), (p_small.shape[1], p_small.shape[0]), interpolation=cv2.INTER_AREA)
+            cv2.resize(
+                inner_clean.astype(np.float32),
+                (p_small.shape[1], p_small.shape[0]),
+                interpolation=cv2.INTER_AREA,
+            )
             > 0.9
         )
         ii_s = cv2.integral(p_small, sdepth=cv2.CV_64F)
         ii_sq = cv2.integral(p_small * p_small, sdepth=cv2.CV_64F)
         ii_m = cv2.integral(inn_s.astype(np.float64), sdepth=cv2.CV_64F)
-        d_sb = cv2.resize(d_crop, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
+        d_sb = cv2.resize(d_crop, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(
+            np.float32
+        )
 
         # Broad physical scale sweep (dng_px / ply_px) covering typical macro & telephoto rigs
         scales = np.geomspace(0.65, 2.20, 26)
@@ -155,7 +165,8 @@ def main() -> None:
                     continue
                 tmpl0 = cv2.GaussianBlur(
                     cv2.resize(base, (tw, th), interpolation=cv2.INTER_AREA),
-                    (0, 0), 1.0,
+                    (0, 0),
+                    1.0,
                 ).astype(np.float32)
                 for ang in angles:
                     rot, _ = rotate_with_affine(tmpl0, float(ang))
@@ -177,19 +188,27 @@ def main() -> None:
                         continue
                     pcx = (max_loc[0] + (rw - 1) / 2.0) / p_s
                     pcy = (max_loc[1] + (rh - 1) / 2.0) / p_s
-                    results.append((float(max_val), bool(flip), float(ang), float(sc), pcx, pcy, dng_cx, dng_cy))
+                    results.append(
+                        (float(max_val), bool(flip), float(ang), float(sc), pcx, pcy, dng_cx, dng_cy)
+                    )
 
         results.sort(key=lambda x: x[0], reverse=True)
         distinct = []
         for r in results:
-            if all((r[1] != d[1]) or (min(abs(r[2] - d[2]), 360.0 - abs(r[2] - d[2])) > 20.0) for d in distinct):
+            if all(
+                (r[1] != d[1]) or (min(abs(r[2] - d[2]), 360.0 - abs(r[2] - d[2])) > 20.0)
+                for d in distinct
+            ):
                 distinct.append(r)
             if len(distinct) >= 3:
                 break
         gap = distinct[0][0] - distinct[1][0] if len(distinct) >= 2 else 0.0
-        print(f"[Coarse {label}] ({time.time()-ts:.2f}s) gap12={gap:.4f}", flush=True)
+        print(f"[Coarse {label}] ({time.time() - ts:.2f}s) gap12={gap:.4f}", flush=True)
         for i, d in enumerate(distinct, 1):
-            print(f"  #{i}: ncc={d[0]:.4f} flip={str(d[1]):5s} ang_d2p={d[2]:5.1f} scale(d/p)={d[3]:.4f} ply_c=({d[4]:.1f},{d[5]:.1f})", flush=True)
+            print(
+                f"  #{i}: ncc={d[0]:.4f} flip={str(d[1]):5s} ang_d2p={d[2]:5.1f} scale(d/p)={d[3]:.4f} ply_c=({d[4]:.1f},{d[5]:.1f})",
+                flush=True,
+            )
         return distinct, gap, (dx0, dy0, d_crop.shape[1], d_crop.shape[0])
 
     # Combine normal_hf with |height_hp| to suppress flat cloth-weave noise during coarse search
@@ -219,12 +238,13 @@ def main() -> None:
         ts = time.time()
         _, flip, ang0, sc0, pcx0, pcy0, dng_cx, dng_cy = top_cand
         dx0, dy0, cw, ch = crop_info
-        d_crop = dng_f[dy0:dy0 + ch, dx0:dx0 + cw].astype(np.float32)
+        d_crop = dng_f[dy0 : dy0 + ch, dx0 : dx0 + cw].astype(np.float32)
         base = cv2.flip(d_crop, 1) if flip else d_crop
 
         p_small = cv2.GaussianBlur(
             cv2.resize(ply_f, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA),
-            (0, 0), 1.2,
+            (0, 0),
+            1.2,
         ).astype(np.float32)
         d_sb = cv2.resize(base, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
         scales = sc0 * np.linspace(0.90, 1.12, 12)
@@ -240,7 +260,8 @@ def main() -> None:
                 continue
             tmpl0 = cv2.GaussianBlur(
                 cv2.resize(d_sb, (tw, th), interpolation=cv2.INTER_AREA),
-                (0, 0), 1.2,
+                (0, 0),
+                1.2,
             ).astype(np.float32)
             for ang in angles:
                 rot, _ = rotate_with_affine(tmpl0, float(ang) % 360.0)
@@ -264,8 +285,20 @@ def main() -> None:
                     gy = max_loc[1] + y_lo
                     pcx = (gx + (rw - 1) / 2.0) / p_s
                     pcy = (gy + (rh - 1) / 2.0) / p_s
-                    best = (float(max_val), bool(flip), float(ang) % 360.0, float(sc), pcx, pcy, dng_cx, dng_cy)
-        print(f"[Coarse Fine] ({time.time()-ts:.2f}s) ncc={best[0]:.4f} flip={best[1]} ang_d2p={best[2]:.2f} scale(d/p)={best[3]:.4f} ply_c=({best[4]:.1f},{best[5]:.1f})", flush=True)
+                    best = (
+                        float(max_val),
+                        bool(flip),
+                        float(ang) % 360.0,
+                        float(sc),
+                        pcx,
+                        pcy,
+                        dng_cx,
+                        dng_cy,
+                    )
+        print(
+            f"[Coarse Fine] ({time.time() - ts:.2f}s) ncc={best[0]:.4f} flip={best[1]} ang_d2p={best[2]:.2f} scale(d/p)={best[3]:.4f} ply_c=({best[4]:.1f},{best[5]:.1f})",
+            flush=True,
+        )
         return best
 
     fine_c = refine_coarse(best_df, best_pf, top, crop_info, p_s=0.30)
@@ -325,8 +358,12 @@ def main() -> None:
             dw = int(round(W_d * s_d))
             dh = int(round(H_d * s_d))
 
-            p_lvl = cv2.resize(ply_f, (pw, ph), interpolation=cv2.INTER_AREA if s_p < 1 else cv2.INTER_LINEAR)
-            d_lvl = cv2.resize(dng_f, (dw, dh), interpolation=cv2.INTER_AREA if s_d < 1 else cv2.INTER_LINEAR)
+            p_lvl = cv2.resize(
+                ply_f, (pw, ph), interpolation=cv2.INTER_AREA if s_p < 1 else cv2.INTER_LINEAR
+            )
+            d_lvl = cv2.resize(
+                dng_f, (dw, dh), interpolation=cv2.INTER_AREA if s_d < 1 else cv2.INTER_LINEAR
+            )
             if sigma > 0:
                 p_lvl = cv2.GaussianBlur(p_lvl, (0, 0), sigma)
                 d_lvl = cv2.GaussianBlur(d_lvl, (0, 0), sigma)
@@ -339,15 +376,22 @@ def main() -> None:
             crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, iters, eps)
             # In OpenCV 5.1, findTransformECC inputMask has the shape of inputImage (d_lvl), NOT templateImage (p_lvl).
             # Also soft-mask p_lvl to the warped motif ROI so flat cloth-weave noise cannot pull the homography.
-            d_mask_lvl = cv2.resize((dng_feat > 0.08).astype(np.uint8), (dw, dh), interpolation=cv2.INTER_NEAREST)
+            d_mask_lvl = cv2.resize(
+                (dng_feat > 0.08).astype(np.uint8), (dw, dh), interpolation=cv2.INTER_NEAREST
+            )
             r_d = max(12, int(round(65 * s_d)))
-            d_mask_dil = cv2.dilate(d_mask_lvl, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_d + 1, 2 * r_d + 1)))
+            d_mask_dil = cv2.dilate(
+                d_mask_lvl, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_d + 1, 2 * r_d + 1))
+            )
             ecc_mask = (d_mask_dil > 0).astype(np.uint8) * 255
             if (ecc_mask > 0).sum() < 500:
                 ecc_mask = None
             w_dng_m = cv2.warpPerspective(
-                d_mask_dil, H_lvl, (pw, ph),
-                flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP, borderValue=0,
+                d_mask_dil,
+                H_lvl,
+                (pw, ph),
+                flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                borderValue=0,
             )
             p_lvl_ecc = p_lvl * (w_dng_m > 0).astype(np.float32)
             try:
@@ -377,15 +421,30 @@ def main() -> None:
         w_s = warp_dng_to_ply(dng_feat, H)
         w_m = warp_dng_to_ply(dng_mix, H)
         w_e = warp_dng_to_ply(dng_edge, H)
-        emb = cv2.dilate((w_s > 0.12).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))).astype(bool) & inner_clean
+        emb = (
+            cv2.dilate(
+                (w_s > 0.12).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
+            ).astype(bool)
+            & inner_clean
+        )
         n_solid = ncc_score(ply_sub, w_s, inner_clean)
         n_mix = ncc_score(ply_sub, w_m, inner_clean)
         n_edge = ncc_score(ply_sub, w_e, inner_clean)
         n_emb_mix = ncc_score(ply_sub, w_m, emb)
         n_emb_solid = ncc_score(ply_sub, w_s, emb)
         n_emb_edge = ncc_score(ply_sub, w_e, emb)
-        print(f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: solid={n_emb_solid:.4f} mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}", flush=True)
-        return dict(n_solid=n_solid, n_mix=n_mix, n_edge=n_edge, n_emb_mix=n_emb_mix, n_emb_solid=n_emb_solid, n_emb_edge=n_emb_edge)
+        print(
+            f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: solid={n_emb_solid:.4f} mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}",
+            flush=True,
+        )
+        return dict(
+            n_solid=n_solid,
+            n_mix=n_mix,
+            n_edge=n_edge,
+            n_emb_mix=n_emb_mix,
+            n_emb_solid=n_emb_solid,
+            n_emb_edge=n_emb_edge,
+        )
 
     ev_a = eval_H(H_a, "H_a(mix55)")
     ev_b = eval_H(H_b, "H_b(mix37)")
@@ -396,11 +455,19 @@ def main() -> None:
     chosen_H_name, H_ply_to_dng, ev_H = cands_H[0]
     print(f">>> Chosen Homography: {chosen_H_name}", flush=True)
 
-    corners = np.array([[0, 0, 1], [W_p-1, 0, 1], [W_p-1, H_p-1, 1], [0, H_p-1, 1]], dtype=np.float64).T
-    c0 = H_init @ corners; c0 = (c0[:2] / c0[2]).T
-    c1 = H_ply_to_dng @ corners; c1 = (c1[:2] / c1[2]).T
+    corners = np.array(
+        [[0, 0, 1], [W_p - 1, 0, 1], [W_p - 1, H_p - 1, 1], [0, H_p - 1, 1]], dtype=np.float64
+    ).T
+    c0 = H_init @ corners
+    c0 = (c0[:2] / c0[2]).T
+    c1 = H_ply_to_dng @ corners
+    c1 = (c1[:2] / c1[2]).T
     print("[H matrix]\n", np.round(H_ply_to_dng, 6), flush=True)
-    print("[Corner delta H_init->H_homog px]:", np.round(np.linalg.norm(c1 - c0, axis=1), 2).tolist(), flush=True)
+    print(
+        "[Corner delta H_init->H_homog px]:",
+        np.round(np.linalg.norm(c1 - c0, axis=1), 2).tolist(),
+        flush=True,
+    )
 
     # ---------------------------------------------------------------------------
     # 5. Step C: Heavily smoothed, bounded non-rigid residual flow (Farneback)
@@ -415,16 +482,24 @@ def main() -> None:
     fw, fh = int(round(W_p * s_f)), int(round(H_p * s_f))
 
     ply_fl = cv2.GaussianBlur(cv2.resize(ply_sub, (fw, fh), interpolation=cv2.INTER_AREA), (0, 0), 1.5)
-    dng_fl = cv2.GaussianBlur(cv2.resize(warped_mix_homog, (fw, fh), interpolation=cv2.INTER_AREA), (0, 0), 1.5)
+    dng_fl = cv2.GaussianBlur(
+        cv2.resize(warped_mix_homog, (fw, fh), interpolation=cv2.INTER_AREA), (0, 0), 1.5
+    )
 
     p_u8 = np.clip(ply_fl * 255.0, 0, 255).astype(np.uint8)
     d_u8 = np.clip(dng_fl * 255.0, 0, 255).astype(np.uint8)
 
     flow_raw = cv2.calcOpticalFlowFarneback(
-        p_u8, d_u8, None,
-        pyr_scale=0.5, levels=4, winsize=41,
-        iterations=5, poly_n=7, poly_sigma=1.5,
-        flags=cv2.OPTFLOW_FARNEBACK_GAUSSIAN
+        p_u8,
+        d_u8,
+        None,
+        pyr_scale=0.5,
+        levels=4,
+        winsize=41,
+        iterations=5,
+        poly_n=7,
+        poly_sigma=1.5,
+        flags=cv2.OPTFLOW_FARNEBACK_GAUSSIAN,
     )
 
     # Confidence-weighted normalized Gaussian smoothing (sigma = 40 px full-res => ~6.0 mm)
@@ -449,11 +524,26 @@ def main() -> None:
     mag = np.hypot(flow_dx, flow_dy)
 
     grid_x, grid_y = np.meshgrid(np.arange(W_p, dtype=np.float32), np.arange(H_p, dtype=np.float32))
-    w_mix_pos = cv2.remap(warped_mix_homog, grid_x + flow_dx, grid_y + flow_dy, interpolation=cv2.INTER_LINEAR, borderValue=0.0)
-    w_mix_neg = cv2.remap(warped_mix_homog, grid_x - flow_dx, grid_y - flow_dy, interpolation=cv2.INTER_LINEAR, borderValue=0.0)
+    w_mix_pos = cv2.remap(
+        warped_mix_homog,
+        grid_x + flow_dx,
+        grid_y + flow_dy,
+        interpolation=cv2.INTER_LINEAR,
+        borderValue=0.0,
+    )
+    w_mix_neg = cv2.remap(
+        warped_mix_homog,
+        grid_x - flow_dx,
+        grid_y - flow_dy,
+        interpolation=cv2.INTER_LINEAR,
+        borderValue=0.0,
+    )
     n_pos = ncc_score(ply_sub, w_mix_pos, inner_clean)
     n_neg = ncc_score(ply_sub, w_mix_neg, inner_clean)
-    print(f"[Flow sign check] +flow NCC={n_pos:.5f}, -flow NCC={n_neg:.5f} (homog={ev_H['n_mix']:.5f})", flush=True)
+    print(
+        f"[Flow sign check] +flow NCC={n_pos:.5f}, -flow NCC={n_neg:.5f} (homog={ev_H['n_mix']:.5f})",
+        flush=True,
+    )
     if n_neg > n_pos:
         print("  Flipping flow sign to -flow (verified higher NCC)", flush=True)
         flow_dx = -flow_dx
@@ -469,7 +559,14 @@ def main() -> None:
     map_y = grid_y + flow_dy
 
     def warp_flow(src, border=0):
-        return cv2.remap(src, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=border)
+        return cv2.remap(
+            src,
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=border,
+        )
 
     warped_srgb_flow = warp_flow(warped_srgb_homog, (240, 240, 240))
     warped_feat_flow = warp_flow(warped_feat_homog, 0.0)
@@ -479,28 +576,35 @@ def main() -> None:
     emb_union = ((ply_sub > 0.12) | (warped_feat_homog > 0.12) | (warped_feat_flow > 0.12)) & inner_clean
     metrics = {
         "homog_inner_solid": ncc_score(ply_sub, warped_feat_homog, inner_clean),
-        "flow_inner_solid":  ncc_score(ply_sub, warped_feat_flow,  inner_clean),
-        "homog_inner_mix":   ncc_score(ply_sub, warped_mix_homog,  inner_clean),
-        "flow_inner_mix":    ncc_score(ply_sub, warped_mix_flow,   inner_clean),
-        "homog_inner_edge":  ncc_score(ply_sub, warped_edge_homog, inner_clean),
-        "flow_inner_edge":   ncc_score(ply_sub, warped_edge_flow,  inner_clean),
-        "homog_emb_solid":   ncc_score(ply_sub, warped_feat_homog, emb_union),
-        "flow_emb_solid":    ncc_score(ply_sub, warped_feat_flow,  emb_union),
-        "homog_emb_mix":     ncc_score(ply_sub, warped_mix_homog,  emb_union),
-        "flow_emb_mix":      ncc_score(ply_sub, warped_mix_flow,   emb_union),
-        "homog_emb_edge":    ncc_score(ply_sub, warped_edge_homog, emb_union),
-        "flow_emb_edge":     ncc_score(ply_sub, warped_edge_flow,  emb_union),
+        "flow_inner_solid": ncc_score(ply_sub, warped_feat_flow, inner_clean),
+        "homog_inner_mix": ncc_score(ply_sub, warped_mix_homog, inner_clean),
+        "flow_inner_mix": ncc_score(ply_sub, warped_mix_flow, inner_clean),
+        "homog_inner_edge": ncc_score(ply_sub, warped_edge_homog, inner_clean),
+        "flow_inner_edge": ncc_score(ply_sub, warped_edge_flow, inner_clean),
+        "homog_emb_solid": ncc_score(ply_sub, warped_feat_homog, emb_union),
+        "flow_emb_solid": ncc_score(ply_sub, warped_feat_flow, emb_union),
+        "homog_emb_mix": ncc_score(ply_sub, warped_mix_homog, emb_union),
+        "flow_emb_mix": ncc_score(ply_sub, warped_mix_flow, emb_union),
+        "homog_emb_edge": ncc_score(ply_sub, warped_edge_homog, emb_union),
+        "flow_emb_edge": ncc_score(ply_sub, warped_edge_flow, emb_union),
         "flow_mag_mean_emb": float(mag[emb_union].mean()),
-        "flow_mag_p95_emb":  float(np.percentile(mag[emb_union], 95)),
-        "flow_mag_max":      float(mag.max()),
-        "flow_jac_min":      float(jac_det.min()),
-        "flow_jac_max":      float(jac_det.max()),
+        "flow_mag_p95_emb": float(np.percentile(mag[emb_union], 95)),
+        "flow_mag_max": float(mag.max()),
+        "flow_jac_min": float(jac_det.min()),
+        "flow_jac_max": float(jac_det.max()),
     }
     print("\n[Metrics comparison]", flush=True)
     for k, v in metrics.items():
         print(f"  {k:22s}: {v:.5f}", flush=True)
 
-    chosen_mode = "homog_plus_flow" if (metrics["flow_inner_mix"] > metrics["homog_inner_mix"] + 0.005 and metrics["flow_jac_min"] > 0.6) else "homog"
+    chosen_mode = (
+        "homog_plus_flow"
+        if (
+            metrics["flow_inner_mix"] > metrics["homog_inner_mix"] + 0.005
+            and metrics["flow_jac_min"] > 0.6
+        )
+        else "homog"
+    )
     print(f">>> Auto-selected mode (pending visual review): {chosen_mode}", flush=True)
 
     np.savez_compressed(
@@ -556,7 +660,10 @@ def main() -> None:
     cy1 = min(H_p, int(ys.max()) + 80)
     cx0 = max(0, int(xs.min()) - 80)
     cx1 = min(W_p, int(xs.max()) + 80)
-    print(f"[Embroidery crop in PLY grid] x=[{cx0},{cx1}] y=[{cy0},{cy1}] ({cx1-cx0}x{cy1-cy0})", flush=True)
+    print(
+        f"[Embroidery crop in PLY grid] x=[{cx0},{cx1}] y=[{cy0},{cy1}] ({cx1 - cx0}x{cy1 - cy0})",
+        flush=True,
+    )
 
     grid_vis = final_bgr_preview.copy()
     for x in range(0, W_p, 200):
@@ -578,19 +685,30 @@ def main() -> None:
     bar_h = 64
     canvas = np.full((ph_vis + bar_h, pw_vis * 3 + 20, 3), 24, dtype=np.uint8)
     canvas[bar_h:, 0:pw_vis] = p1
-    canvas[bar_h:, pw_vis+10:pw_vis*2+10] = p2
-    canvas[bar_h:, pw_vis*2+20:pw_vis*3+20] = p3
+    canvas[bar_h:, pw_vis + 10 : pw_vis * 2 + 10] = p2
+    canvas[bar_h:, pw_vis * 2 + 20 : pw_vis * 3 + 20] = p3
 
     t1 = f"1. Homog + normal_hf | mix={metrics['homog_inner_mix']:.4f} edge={metrics['homog_inner_edge']:.4f}"
     t2 = f"2. Homog+Flow + normal_hf | mix={metrics['flow_inner_mix']:.4f} edge={metrics['flow_inner_edge']:.4f} max={metrics['flow_mag_max']:.1f}px"
     t3 = f"3. Color x PLY Relief ({chosen_mode})"
     cv2.putText(canvas, t1, (14, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(canvas, t2, (pw_vis + 24, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(canvas, t3, (pw_vis*2 + 34, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+    cv2.putText(
+        canvas, t2, (pw_vis + 24, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA
+    )
+    cv2.putText(
+        canvas,
+        t3,
+        (pw_vis * 2 + 34, 42),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.72,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
     if not _args.coarse_only:
         cv2.imwrite(os.path.join(QA_DIR, "align_check.png"), canvas)
 
-    print(f"\nDone Step A-C + align_check.png in {time.time()-t_start:.2f}s", flush=True)
+    print(f"\nDone Step A-C + align_check.png in {time.time() - t_start:.2f}s", flush=True)
 
 
 if __name__ == "__main__":

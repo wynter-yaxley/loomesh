@@ -40,14 +40,15 @@ except ImportError:
 # Flattening parameters (tuned via sweep on 257x234 TPS grid)
 TPS_STEP = 8
 EMB_THRESH = 0.08
-EMB_DILATE_PX = 10      # 1.50 mm margin around embroidery contours
-GAP_EMB_THRESH = 0.03   # pure white cloth bays inside petals
+EMB_DILATE_PX = 10  # 1.50 mm margin around embroidery contours
+GAP_EMB_THRESH = 0.03  # pure white cloth bays inside petals
 TPS_LAM1 = 1e-4
 
 # GLB mesh / normal settings matching step5_build_glb_assets.py
 MESH_STEP = 4
 CHUNK_SIZE = 2_000_000
 HEIGHT_PRE_SIGMA_PX = 1.0
+
 
 def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> np.ndarray:
     num = gaussian_filter(arr * mask_f, sigma=sigma, mode="nearest")
@@ -73,11 +74,15 @@ def build_tps_operators(gh: int, gw: int):
 
     r_xx = np.repeat(np.arange(gh * (gw - 2)), 3)
     c_xx = np.stack([idx[:, :-2].ravel(), idx[:, 1:-1].ravel(), idx[:, 2:].ravel()], axis=1).ravel()
-    Dxx = sparse.csr_matrix((np.tile([1.0, -2.0, 1.0], gh * (gw - 2)), (r_xx, c_xx)), shape=(gh * (gw - 2), n))
+    Dxx = sparse.csr_matrix(
+        (np.tile([1.0, -2.0, 1.0], gh * (gw - 2)), (r_xx, c_xx)), shape=(gh * (gw - 2), n)
+    )
 
     r_yy = np.repeat(np.arange((gh - 2) * gw), 3)
     c_yy = np.stack([idx[:-2, :].ravel(), idx[1:-1, :].ravel(), idx[2:, :].ravel()], axis=1).ravel()
-    Dyy = sparse.csr_matrix((np.tile([1.0, -2.0, 1.0], (gh - 2) * gw), (r_yy, c_yy)), shape=((gh - 2) * gw, n))
+    Dyy = sparse.csr_matrix(
+        (np.tile([1.0, -2.0, 1.0], (gh - 2) * gw), (r_yy, c_yy)), shape=((gh - 2) * gw, n)
+    )
 
     r_xy = np.repeat(np.arange((gh - 1) * (gw - 1)), 4)
     c_xy = np.stack(
@@ -113,10 +118,14 @@ def downsample_weighted(arr: np.ndarray, mask: np.ndarray, step: int) -> tuple[n
 
 def main() -> None:
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.colors import TwoSlopeNorm
-    p = argparse.ArgumentParser(description="Step 6a: Flatten macro cloth wrinkles and build flat PBR assets")
+
+    p = argparse.ArgumentParser(
+        description="Step 6a: Flatten macro cloth wrinkles and build flat PBR assets"
+    )
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
     p.add_argument("--ply-only", action="store_true", help="Skip mesh and texture construction")
@@ -141,7 +150,7 @@ def main() -> None:
     basis = frame["basis"].astype(np.float64)
     ortho_err = float(np.max(np.abs(basis @ basis.T - np.eye(3))))
     if not (ortho_err < 1e-06):
-        raise ValueError(f'basis not orthonormal: {ortho_err}')
+        raise ValueError(f"basis not orthonormal: {ortho_err}")
 
     u_min = float(frame["u_min"])
     v_max = float(frame["v_max"])
@@ -151,8 +160,8 @@ def main() -> None:
     inner_mask = maps["inner_mask"].astype(bool)
     normal_hf = maps["normal_hf"].astype(np.float32)
     H_p, W_p = height_map.shape
-    if not (H_p == int(frame['grid_h']) and W_p == int(frame['grid_w'])):
-        raise ValueError('Unexpected shape for input data')
+    if not (H_p == int(frame["grid_h"]) and W_p == int(frame["grid_w"])):
+        raise ValueError("Unexpected shape for input data")
 
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
     flow_dx = al["flow_dx"].astype(np.float32)
@@ -182,10 +191,7 @@ def main() -> None:
 
     nhf_cloth_p90 = float(np.percentile(normal_hf[valid_mask & (~emb_exclude_mask)], 90))
     gap_cloth_anchor = (
-        valid_mask
-        & (emb_filled == 0)
-        & (emb_mask_raw < GAP_EMB_THRESH)
-        & (normal_hf < nhf_cloth_p90)
+        valid_mask & (emb_filled == 0) & (emb_mask_raw < GAP_EMB_THRESH) & (normal_hf < nhf_cloth_p90)
     )
     cloth_fit_mask = (valid_mask & (~emb_exclude_mask)) | gap_cloth_anchor
 
@@ -198,7 +204,7 @@ def main() -> None:
     print(
         f"[Mask] emb>0.08={int((valid_mask & emb_mask).sum()):,}, "
         f"cloth_fit={int(cloth_fit_mask.sum()):,} (gaps_added={int((gap_cloth_anchor & emb_exclude_mask).sum()):,}, "
-        f"nhf_p90={nhf_cloth_p90:.4f}) | {time.perf_counter()-t_m:.2f}s\n"
+        f"nhf_p90={nhf_cloth_p90:.4f}) | {time.perf_counter() - t_m:.2f}s\n"
         f"  RAW cloth: std={raw_std:.4f} mm, p1={raw_p1:.4f}, p50={raw_p50:.4f}, p99={raw_p99:.4f}, p99-p1={raw_p99_p1:.4f} mm",
         flush=True,
     )
@@ -219,14 +225,19 @@ def main() -> None:
     sweep_results = []
     f_full_chosen = None
     # Auto-detect main motif region (largest connected component of emb_eval_mask)
-    _n_cc, _cc_lbl, _cc_st, _ = cv2.connectedComponentsWithStats(emb_eval_mask.astype(np.uint8), connectivity=8)
+    _n_cc, _cc_lbl, _cc_st, _ = cv2.connectedComponentsWithStats(
+        emb_eval_mask.astype(np.uint8), connectivity=8
+    )
     if _n_cc > 1:
         _best_cid = 1 + int(np.argmax(_cc_st[1:, cv2.CC_STAT_AREA]))
         main_motif_mask = (_cc_lbl == _best_cid) & emb_eval_mask
     else:
         main_motif_mask = emb_eval_mask
 
-    print(f"[TPS] Solving on {gw}x{gh} grid (step={TPS_STEP}, {TPS_STEP*mm_per_px:.2f} mm/cell)...", flush=True)
+    print(
+        f"[TPS] Solving on {gw}x{gh} grid (step={TPS_STEP}, {TPS_STEP * mm_per_px:.2f} mm/cell)...",
+        flush=True,
+    )
     for lam2 in config.candidates:
         ts = time.perf_counter()
         A = (W_diag + lam2 * B + TPS_LAM1 * G).tocsc()
@@ -275,7 +286,7 @@ def main() -> None:
     fu = (np.gradient(f_full, axis=1) / mm_per_px).astype(np.float32)
     fv = (-np.gradient(f_full, axis=0) / mm_per_px).astype(np.float32)
     print(
-        f"[Deriv] TPS total={time.perf_counter()-t_tps:.2f}s | chosen lam2={lam2_chosen} | "
+        f"[Deriv] TPS total={time.perf_counter() - t_tps:.2f}s | chosen lam2={lam2_chosen} | "
         f"|fu| p99={np.percentile(np.abs(fu[valid_mask]), 99):.4f}, |fv| p99={np.percentile(np.abs(fv[valid_mask]), 99):.4f}",
         flush=True,
     )
@@ -287,7 +298,7 @@ def main() -> None:
     fu_t = float(np.median(np.gradient(f_test, axis=1) / mm_per_px))
     fv_t = float(np.median(-np.gradient(f_test, axis=0) / mm_per_px))
     if not (abs(fu_t - 0.2) < 1e-06 and abs(fv_t - -0.3) < 1e-06):
-        raise ValueError(f'Derivative sign error: {fu_t}, {fv_t}')
+        raise ValueError(f"Derivative sign error: {fu_t}, {fv_t}")
 
     # 4. Stream full 9M-vertex colored PLY: flatten positions, inverse-transpose normals, aggregate N'_high
     t_ply = time.perf_counter()
@@ -296,7 +307,10 @@ def main() -> None:
     header_bytes, data_offset = layout.header, len(layout.header)
     src_size = SRC_PLY.stat().st_size
     face_offset = data_offset + n_verts * v_dtype.itemsize
-    print(f"[PLY] Streaming {n_verts:,} verts, {n_faces:,} faces from {SRC_PLY.name} ({src_size:,} B)...", flush=True)
+    print(
+        f"[PLY] Streaming {n_verts:,} verts, {n_faces:,} faces from {SRC_PLY.name} ({src_size:,} B)...",
+        flush=True,
+    )
 
     origin_f32 = origin.astype(np.float32)
     basis_f32 = basis.astype(np.float32)
@@ -338,9 +352,9 @@ def main() -> None:
                 fv_s = bilinear_sample_f32(fv, col_f, row_f).astype(np.float64)
 
                 # Flatten position: p' = p - f * e_w (exact, zero round-trip error in u, v!)
-                out_chunk["x"] = (vc["x"].astype(np.float64) - f_s * ew[0])
-                out_chunk["y"] = (vc["y"].astype(np.float64) - f_s * ew[1])
-                out_chunk["z"] = (vc["z"].astype(np.float64) - f_s * ew[2])
+                out_chunk["x"] = vc["x"].astype(np.float64) - f_s * ew[0]
+                out_chunk["y"] = vc["y"].astype(np.float64) - f_s * ew[1]
+                out_chunk["z"] = vc["z"].astype(np.float64) - f_s * ew[2]
 
                 # Inverse-transpose normal correction in local frame:
                 # nu' = nu + fu * nw, nv' = nv + fv * nw, nw' = nw
@@ -353,9 +367,9 @@ def main() -> None:
 
                 nu_p, nv_p, nw_p = flatten_normals(nu, nv, nw, fu_s, fv_s)
 
-                out_chunk["nx"] = (nu_p * eu[0] + nv_p * ev[0] + nw_p * ew[0])
-                out_chunk["ny"] = (nu_p * eu[1] + nv_p * ev[1] + nw_p * ew[1])
-                out_chunk["nz"] = (nu_p * eu[2] + nv_p * ev[2] + nw_p * ew[2])
+                out_chunk["nx"] = nu_p * eu[0] + nv_p * ev[0] + nw_p * ew[0]
+                out_chunk["ny"] = nu_p * eu[1] + nv_p * ev[1] + nw_p * ew[1]
+                out_chunk["nz"] = nu_p * eu[2] + nv_p * ev[2] + nw_p * ew[2]
 
                 fout.write(out_chunk.tobytes())
 
@@ -382,7 +396,10 @@ def main() -> None:
             raise ValueError("Flattened PLY size mismatch")
     del verts_in
     out_size = OUT_PLY.stat().st_size
-    print(f"[PLY] Wrote {OUT_PLY} ({out_size:,} B == src EXACT!) in {time.perf_counter()-t_ply:.2f}s", flush=True)
+    print(
+        f"[PLY] Wrote {OUT_PLY} ({out_size:,} B == src EXACT!) in {time.perf_counter() - t_ply:.2f}s",
+        flush=True,
+    )
 
     # Finalize aggregated high-res flattened normals N'_high
     np.savez_compressed(
@@ -416,7 +433,7 @@ def main() -> None:
             filled = norm_gaussian_filter(arr, raw_mask_f, sigma=1.2)
             arr[hole_mask] = filled[hole_mask]
 
-    n_len = np.sqrt(nu_map ** 2 + nv_map ** 2 + nw_map ** 2)
+    n_len = np.sqrt(nu_map**2 + nv_map**2 + nw_map**2)
     good = closed_mask & (n_len > 1e-6)
     nu_map[good] /= n_len[good]
     nv_map[good] /= n_len[good]
@@ -425,18 +442,26 @@ def main() -> None:
     mean_nw_raw = float(nw_map[good].mean())
     flipped_to_plus_w = False
     if mean_nw_raw < 0.0:
-        print(f"[Normals] mean_nw={mean_nw_raw:.4f} < 0, flipping N'_high to +w for tangent-space map", flush=True)
+        print(
+            f"[Normals] mean_nw={mean_nw_raw:.4f} < 0, flipping N'_high to +w for tangent-space map",
+            flush=True,
+        )
         nu_map[good] = -nu_map[good]
         nv_map[good] = -nv_map[good]
         nw_map[good] = -nw_map[good]
         flipped_to_plus_w = True
     N_high = np.stack([nu_map, nv_map, nw_map], axis=-1)
     N_high[~good] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
-    print(f"[Normals] Flattened N'_high ready | raw_valid={int(raw_valid.sum()):,}, mean_nw_after={float(nw_map[good].mean()):.4f}", flush=True)
+    print(
+        f"[Normals] Flattened N'_high ready | raw_valid={int(raw_valid.sum()):,}, mean_nw_after={float(nw_map[good].mean()):.4f}",
+        flush=True,
+    )
 
     # 5. Build flattened GLB mesh (step=4, upright rotation, meters, identical UVs to step5)
     t_mesh = time.perf_counter()
-    h_smooth = norm_gaussian_filter(height_flat, valid_mask.astype(np.float32), sigma=HEIGHT_PRE_SIGMA_PX)
+    h_smooth = norm_gaussian_filter(
+        height_flat, valid_mask.astype(np.float32), sigma=HEIGHT_PRE_SIGMA_PX
+    )
     h_smooth[~valid_mask] = 0.0
 
     rows_s = np.arange(0, H_p, MESH_STEP, dtype=np.int32)
@@ -456,10 +481,12 @@ def main() -> None:
     q10 = idx_grid[qi + 1, qj]
     q11 = idx_grid[qi + 1, qj + 1]
     q01 = idx_grid[qi, qj + 1]
-    faces_full = np.vstack([
-        np.stack([q00, q10, q11], axis=1),
-        np.stack([q00, q11, q01], axis=1),
-    ]).astype(np.int32)
+    faces_full = np.vstack(
+        [
+            np.stack([q00, q10, q11], axis=1),
+            np.stack([q00, q11, q01], axis=1),
+        ]
+    ).astype(np.int32)
 
     P_grid_uvw = np.stack([u_s, v_s, w_s], axis=-1).reshape(-1, 3)
     e1 = P_grid_uvw[faces_full[:, 1]] - P_grid_uvw[faces_full[:, 0]]
@@ -524,8 +551,12 @@ def main() -> None:
         p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
         return float(p[0] / p[2]), float(p[1] / p[2])
 
-    corners_p = np.array([dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)])
-    span_p = float(max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min()))
+    corners_p = np.array(
+        [dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)]
+    )
+    span_p = float(
+        max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min())
+    )
     half_roi = int(np.clip(round(0.28 * span_p), 180, 300))
 
     def roi_box_at(rx: float, ry: float) -> tuple[int, int, int, int]:
@@ -555,7 +586,7 @@ def main() -> None:
     )
     print(
         f"[Mesh] {len(verts_m):,} verts, {len(faces):,} tris, rot={angle_deg:.3f} deg | "
-        f"bbox_size_m=({bbox_size[0]:.4f}, {bbox_size[1]:.4f}, {bbox_size[2]:.4f}) | {time.perf_counter()-t_mesh:.2f}s",
+        f"bbox_size_m=({bbox_size[0]:.4f}, {bbox_size[1]:.4f}, {bbox_size[2]:.4f}) | {time.perf_counter() - t_mesh:.2f}s",
         flush=True,
     )
 
@@ -592,7 +623,9 @@ def main() -> None:
     ty /= t_len
     tz /= t_len
 
-    n_safe = cv2.erode((valid_mask & closed_mask).astype(np.uint8), np.ones((3, 3), dtype=np.uint8)).astype(bool)
+    n_safe = cv2.erode(
+        (valid_mask & closed_mask).astype(np.uint8), np.ones((3, 3), dtype=np.uint8)
+    ).astype(bool)
     tx[~n_safe] = 0.0
     ty[~n_safe] = 0.0
     tz[~n_safe] = 1.0
@@ -600,14 +633,16 @@ def main() -> None:
     # Sign correlation check: compare tangent-space (tx, ty) vs negative gradient of residual height_flat
     # (micro-relief = height_flat - h_smooth_low; also check total height_flat negative gradient!)
     neg_dh_du = -(np.gradient(height_flat, axis=1) / mm_per_px)
-    neg_dh_dv = (np.gradient(height_flat, axis=0) / mm_per_px)  # -(-d/drow) = +d/drow
-    res_hf = height_flat - h_smooth  # pure sub-step=4 detail isn't in h_smooth, check against full height_flat minus TPS of step=4
+    neg_dh_dv = np.gradient(height_flat, axis=0) / mm_per_px  # -(-d/drow) = +d/drow
+    res_hf = (
+        height_flat - h_smooth
+    )  # pure sub-step=4 detail isn't in h_smooth, check against full height_flat minus TPS of step=4
     h_low_on_full = cv2.resize(
         h_smooth[rows_s[:, None], cols_s[None, :]], (W_p, H_p), interpolation=cv2.INTER_LINEAR
     )
     res_micro = height_flat - h_low_on_full
     neg_dres_du = -(np.gradient(res_micro, axis=1) / mm_per_px)
-    neg_dres_dv = (np.gradient(res_micro, axis=0) / mm_per_px)
+    neg_dres_dv = np.gradient(res_micro, axis=0) / mm_per_px
 
     chk_m = inner_mask & n_safe & (emb_mask_raw > 0.35)
     corr_tx_du = float(np.corrcoef(tx[chk_m], neg_dh_du[chk_m])[0, 1])
@@ -619,19 +654,24 @@ def main() -> None:
     corr_nh_v = float(np.corrcoef(N_high[chk_m, 1], neg_dh_dv[chk_m])[0, 1])
     hf_s1 = gaussian_filter(height_flat, 1.0)
     neg_dhs1_du = -(np.gradient(hf_s1, axis=1) / mm_per_px)
-    neg_dhs1_dv = (np.gradient(hf_s1, axis=0) / mm_per_px)
+    neg_dhs1_dv = np.gradient(hf_s1, axis=0) / mm_per_px
     nu_s1 = gaussian_filter(N_high[..., 0], 1.0)
     nv_s1 = gaussian_filter(N_high[..., 1], 1.0)
     corr_nh_s1_u = float(np.corrcoef(nu_s1[chk_m], neg_dhs1_du[chk_m])[0, 1])
     corr_nh_s1_v = float(np.corrcoef(nv_s1[chk_m], neg_dhs1_dv[chk_m])[0, 1])
 
-    normal_rgb = np.stack([
-        np.clip(np.rint((tx * 0.5 + 0.5) * 255.0), 0, 255),
-        np.clip(np.rint((ty * 0.5 + 0.5) * 255.0), 0, 255),
-        np.clip(np.rint((tz * 0.5 + 0.5) * 255.0), 0, 255),
-    ], axis=-1).astype(np.uint8)
+    normal_rgb = np.stack(
+        [
+            np.clip(np.rint((tx * 0.5 + 0.5) * 255.0), 0, 255),
+            np.clip(np.rint((ty * 0.5 + 0.5) * 255.0), 0, 255),
+            np.clip(np.rint((tz * 0.5 + 0.5) * 255.0), 0, 255),
+        ],
+        axis=-1,
+    ).astype(np.uint8)
     normal_path = ap.normal_flat_png
-    cv2.imwrite(str(normal_path), cv2.cvtColor(normal_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6])
+    cv2.imwrite(
+        str(normal_path), cv2.cvtColor(normal_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]
+    )
 
     cloth_n = inner_mask & n_safe & (emb_mask_raw < 0.05)
     emb_n = inner_mask & n_safe & (emb_mask_raw > 0.55)
@@ -642,7 +682,7 @@ def main() -> None:
     cloth_tilt_p95 = float(np.percentile(np.hypot(tx[cloth_n], ty[cloth_n]), 95))
 
     print(
-        f"[Normal] {normal_path.name} ({normal_path.stat().st_size:,} B, {time.perf_counter()-t_n:.2f}s) | TBN dot={hand_dot:.6f}\n"
+        f"[Normal] {normal_path.name} ({normal_path.stat().st_size:,} B, {time.perf_counter() - t_n:.2f}s) | TBN dot={hand_dot:.6f}\n"
         f"  cloth RGB mean={cloth_rgb_mean}, std={cloth_rgb_std}, tilt_p95={cloth_tilt_p95:.4f}\n"
         f"  emb   RGB std ={emb_rgb_std}, tilt_p95={emb_tilt_p95:.4f}\n"
         f"  Sign corr vs -grad(h_flat): N'_high raw (u={corr_nh_u:+.4f}, v={corr_nh_v:+.4f}) | "
@@ -750,18 +790,22 @@ def main() -> None:
     axes[0, 0].set_title(
         f"1. Raw Height Map (before flattening)\n"
         f"cloth std = {raw_std:.3f} mm | p99-p1 = {raw_p99_p1:.3f} mm",
-        fontsize=11, fontweight="bold",
+        fontsize=11,
+        fontweight="bold",
     )
     plt.colorbar(im0, ax=axes[0, 0], fraction=0.042, pad=0.02, label="w (mm)")
     axes[0, 0].axis("off")
 
     # Panel 2: Fitted TPS cloth surface f(u, v) + embroidery contour
     im1 = axes[0, 1].imshow(f_vis, cmap="viridis", vmin=vmin_r, vmax=vmax_r)
-    axes[0, 1].contour(emb_mask.astype(np.uint8), levels=[0.5], colors="white", linewidths=0.55, alpha=0.85)
+    axes[0, 1].contour(
+        emb_mask.astype(np.uint8), levels=[0.5], colors="white", linewidths=0.55, alpha=0.85
+    )
     axes[0, 1].set_title(
         f"2. Fitted Biharmonic TPS Cloth f(u,v) (lam2={lam2_chosen}, dil={EMB_DILATE_PX}px)\n"
         f"white contour = emb_raw > {EMB_THRESH} (with pure white gap anchors)",
-        fontsize=11, fontweight="bold",
+        fontsize=11,
+        fontweight="bold",
     )
     plt.colorbar(im1, ax=axes[0, 1], fraction=0.042, pad=0.02, label="f (mm)")
     axes[0, 1].axis("off")
@@ -778,14 +822,19 @@ def main() -> None:
         _ys_v, _xs_v = np.where(valid_mask)
         fl_row = int(round(float(_ys_v.mean())))
         fl_col = int(round(float(_xs_v.mean())))
-    axes[1, 0].axhline(fl_row, color="#111111", linestyle="--", linewidth=0.9, alpha=0.75, label=f"H profile y={fl_row}")
-    axes[1, 0].axvline(fl_col, color="#006633", linestyle="--", linewidth=0.9, alpha=0.75, label=f"V profile x={fl_col}")
+    axes[1, 0].axhline(
+        fl_row, color="#111111", linestyle="--", linewidth=0.9, alpha=0.75, label=f"H profile y={fl_row}"
+    )
+    axes[1, 0].axvline(
+        fl_col, color="#006633", linestyle="--", linewidth=0.9, alpha=0.75, label=f"V profile x={fl_col}"
+    )
     axes[1, 0].legend(loc="lower right", fontsize=8, framealpha=0.85)
     axes[1, 0].set_title(
         f"3. Flattened Relative Height (w_flat = w - f)\n"
         f"cloth std = {cf.std():.4f} mm ({meta['cloth_stats']['std_reduction_factor']:.1f}x) | "
-        f"p99-p1 = {cp[2]-cp[0]:.4f} mm ({meta['cloth_stats']['p99_p1_reduction_factor']:.1f}x)",
-        fontsize=11, fontweight="bold",
+        f"p99-p1 = {cp[2] - cp[0]:.4f} mm ({meta['cloth_stats']['p99_p1_reduction_factor']:.1f}x)",
+        fontsize=11,
+        fontweight="bold",
     )
     plt.colorbar(im2, ax=axes[1, 0], fraction=0.042, pad=0.02, label="w_flat (mm)")
     axes[1, 0].axis("off")
@@ -803,10 +852,17 @@ def main() -> None:
     ax_h.plot(x_mm[vh], height_map[fl_row, vh], color="#1f77b4", lw=1.0, alpha=0.85, label="Raw h")
     ax_h.plot(x_mm[vh], f_full[fl_row, vh], color="#ff7f0e", lw=1.2, ls="--", label="Fitted cloth f")
     ax_h.plot(x_mm[vh], height_flat[fl_row, vh], color="#d62728", lw=1.2, label="Flattened w_flat")
-    ax_h.fill_between(x_mm, -4, 6, where=emb_mask[fl_row], color="#999999", alpha=0.18, label="Embroidery")
-    ax_h.set_ylim(float(np.percentile(height_map[fl_row, vh], 1)) - 1.0, float(np.percentile(height_map[fl_row, vh], 99)) + 1.0)
+    ax_h.fill_between(
+        x_mm, -4, 6, where=emb_mask[fl_row], color="#999999", alpha=0.18, label="Embroidery"
+    )
+    ax_h.set_ylim(
+        float(np.percentile(height_map[fl_row, vh], 1)) - 1.0,
+        float(np.percentile(height_map[fl_row, vh], 99)) + 1.0,
+    )
     ax_h.axhline(0.0, color="k", lw=0.6, alpha=0.5)
-    ax_h.set_title(f"4a. Horizontal Profile across Main Flower (row y={fl_row})", fontsize=10, fontweight="bold")
+    ax_h.set_title(
+        f"4a. Horizontal Profile across Main Flower (row y={fl_row})", fontsize=10, fontweight="bold"
+    )
     ax_h.set_ylabel("mm")
     ax_h.grid(True, alpha=0.25)
     ax_h.legend(loc="upper right", ncol=4, fontsize=7.5)
@@ -818,10 +874,19 @@ def main() -> None:
     ax_v.plot(y_mm[vv], height_map[vv, fl_col], color="#1f77b4", lw=1.0, alpha=0.85, label="Raw h")
     ax_v.plot(y_mm[vv], f_full[vv, fl_col], color="#ff7f0e", lw=1.2, ls="--", label="Fitted cloth f")
     ax_v.plot(y_mm[vv], height_flat[vv, fl_col], color="#d62728", lw=1.2, label="Flattened w_flat")
-    ax_v.fill_between(y_mm, -4, 6, where=emb_mask[:, fl_col], color="#999999", alpha=0.18, label="Embroidery")
-    ax_v.set_ylim(float(np.percentile(height_map[vv, fl_col], 1)) - 1.0, float(np.percentile(height_map[vv, fl_col], 99)) + 1.0)
+    ax_v.fill_between(
+        y_mm, -4, 6, where=emb_mask[:, fl_col], color="#999999", alpha=0.18, label="Embroidery"
+    )
+    ax_v.set_ylim(
+        float(np.percentile(height_map[vv, fl_col], 1)) - 1.0,
+        float(np.percentile(height_map[vv, fl_col], 99)) + 1.0,
+    )
     ax_v.axhline(0.0, color="k", lw=0.6, alpha=0.5)
-    ax_v.set_title(f"4b. Vertical Profile across Main Flower & Stem (col x={fl_col})", fontsize=10, fontweight="bold")
+    ax_v.set_title(
+        f"4b. Vertical Profile across Main Flower & Stem (col x={fl_col})",
+        fontsize=10,
+        fontweight="bold",
+    )
     ax_v.set_xlabel("Position (mm)")
     ax_v.set_ylabel("mm")
     ax_v.grid(True, alpha=0.25)
@@ -829,14 +894,19 @@ def main() -> None:
 
     fig.suptitle(
         "Suzhou Embroidery Cloth Flattening QA (Weighted Biharmonic TPS + Micro Stitch Preservation)",
-        fontsize=13, fontweight="bold", y=0.995,
+        fontsize=13,
+        fontweight="bold",
+        y=0.995,
     )
     plt.tight_layout(rect=[0, 0, 1, 0.98])
     chk_path = ap.flatten_check
     plt.savefig(chk_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
-    print(f"[Plot] Saved {chk_path} ({chk_path.stat().st_size:,} B, {time.perf_counter()-t_fig:.2f}s)", flush=True)
-    print(f"\nALL STEP 6A DONE in {time.perf_counter()-t0:.2f}s", flush=True)
+    print(
+        f"[Plot] Saved {chk_path} ({chk_path.stat().st_size:,} B, {time.perf_counter() - t_fig:.2f}s)",
+        flush=True,
+    )
+    print(f"\nALL STEP 6A DONE in {time.perf_counter() - t0:.2f}s", flush=True)
 
 
 if __name__ == "__main__":
