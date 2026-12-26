@@ -1,6 +1,7 @@
 """Real Blender exports and independent GLB checks. Explicit external suite."""
 
 import json
+import os
 import shutil
 import subprocess
 from copy import deepcopy
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 
 from loomesh import pipeline
+from loomesh.portable import write_glb
 from tools.asset_fixture import make_assets
 from tools.gltf import read_glb, validate_format, verify_mesh
 
@@ -95,3 +97,56 @@ def test_blender_roundtrip(assets, tmp_path):
     failing.write_text('raise RuntimeError("intentional M4 failure")', encoding="utf8")
     result = subprocess.run([*base, "--python", failing], capture_output=True, timeout=90)
     assert result.returncode != 0 and b"intentional M4 failure" in result.stdout + result.stderr
+
+
+def _web_variants(assets, folder, flat):
+    files = [assets.flattened_glb if flat else assets.glb]
+    textures = assets.pbr_textures(flat, False, False)
+    with np.load(assets.mesh_data_flat if flat else assets.mesh_data) as grid:
+        for limit in (0, 64):
+            path = folder / f"web-{flat}-{limit}.glb"
+            report = write_glb(path, grid, textures, limit)
+            assert validate_format(path) >= 0
+            files.append(path)
+            print("texture RMSE", [t["rmse_u8"] for t in report["textures"]])
+        return files, len(grid["faces"]), np.ptp(grid["vertices"], axis=0)[[0, 2, 1]]
+
+
+def _check_webgl(rows, files, faces, bounds):
+    assert len(rows) == 3
+    for row, path in zip(rows, files, strict=True):
+        assert row["bytes"] == path.stat().st_size
+        assert row["triangles"] == faces
+        assert row["decode_ms"] >= 0 and row["first_frame_ms"] >= 0
+        assert min(row["estimated_texture_bytes"], row["geometry_bytes"]) > 0
+        np.testing.assert_allclose(row["bounds_m"], bounds, atol=1e-6, rtol=0)
+        np.testing.assert_array_equal(
+            np.asarray(row["corners"]) > 100, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]]
+        )
+        assert np.mean(row["lighting"][0]) > np.mean(row["lighting"][1]) + 50
+        np.testing.assert_allclose(row["corners"], rows[0]["corners"], atol=5, rtol=0)
+        np.testing.assert_allclose(row["lighting"], rows[0]["lighting"], atol=5, rtol=0)
+    assert rows[2]["estimated_texture_bytes"] < rows[1]["estimated_texture_bytes"]
+
+
+def test_browser_materials(assets, tmp_path):
+    viewer = Path(__file__).resolve().parents[2] / "tools/webgl.cjs"
+    variants = [_web_variants(assets, tmp_path, flat) for flat in (False, True)]
+    sources = [p for files, _, _ in variants for p in files]
+    raw = subprocess.check_output(["node", str(viewer), *sources], timeout=180)
+    report = json.loads(raw)
+    results = report["results"]
+    assert len(results) == 6
+    for i, (files, faces, bounds) in enumerate(variants):
+        _check_webgl(results[3 * i : 3 * i + 3], files, faces, bounds)
+    print("WebGL", json.dumps(report))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as summary:
+            print("### WebGL / Chromium", report["browser"], file=summary)
+            for kind, row in zip(["reference", "python", "limited"] * 2, results, strict=True):
+                print(
+                    f"- {kind} {row['triangles']} triangles, {row['bytes']} B, "
+                    f"decode {row['decode_ms']:.2f} ms, draw {row['first_frame_ms']:.2f} ms, "
+                    f"estimated textures {row['estimated_texture_bytes']} B",
+                    file=summary,
+                )

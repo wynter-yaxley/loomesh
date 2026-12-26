@@ -95,7 +95,7 @@ def test_required_m4_suites(tmp_path):
     ]
     for group, module, identifiers in (
         ("bench", "test_scale", {"PERF-02", "PERF-03"}),
-        ("blender", "test_exports", {"GLB-01", "GLB-02"}),
+        ("blender", "test_exports", {"GLB-01", "GLB-02", "WEB-01"}),
     ):
         cases = required_cases(group)
         assert set(dict(cases)) == identifiers
@@ -115,3 +115,16 @@ def test_required_m4_suites(tmp_path):
         verify_all(rows[:-2], jobs, "new", states)
     with pytest.raises(ValueError):
         verify_all(rows, jobs, "new", [*states[:-1], "skipped"])
+
+
+def test_m5_requires_core_and_browser_evidence(tmp_path):
+    xml = tmp_path / "missing.xml"
+    for group, ids in [("core", ("PBR-01", "PBR-02", "WEB-01")), ("blender", ("WEB-01",))]:
+        cases = required_cases(group)
+        for missing in ids:
+            rows = "".join(
+                f'<testcase classname="suite" name="{name}"/>' for key, name in cases if key != missing
+            )
+            xml.write_text(f"<testsuite>{rows}</testsuite>")
+            with pytest.raises(ValueError, match=dict(cases)[missing]):
+                read_cases(xml, cases)

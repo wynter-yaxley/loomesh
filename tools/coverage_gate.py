@@ -12,6 +12,8 @@ STAGES = (
     "step3_finalize_and_map.py",
     "step5_build_glb_assets.py",
     "step6_flatten_cloth.py",
+    "step_display.py",
+    "step_portable.py",
 )
 
 

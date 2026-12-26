@@ -12,9 +12,9 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2", "M2.5", "M3"}
+ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5"}
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 45, "bench": 2, "blender": 2, "private": 2}
+MINIMUM_CASES = {"core": 48, "bench": 2, "blender": 2, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 LEVEL = {
     "contracts": 0,
@@ -116,6 +116,8 @@ def required_cases(group="core"):
         or any(len(groups[k]) < n for k, n in MINIMUM_CASES.items())
     ):
         raise ValueError("missing or duplicate active catalog entry")
+    # WEB-01 needs an independent browser render in addition to the core binary checks.
+    groups["blender"].append(("WEB-01", "test_browser_materials"))
     return groups[group]
 
 
