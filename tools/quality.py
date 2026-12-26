@@ -174,6 +174,19 @@ def verify(results, jobs, sha):
             raise ValueError(f"wrong evidence for {job['name']}")
 
 
+def external_identities(group, cases):
+    """Bind each required external test to its unique module without importing its dependencies."""
+    names = [
+        (f"tests.{group}.{path.stem}", node.name)
+        for path in (ROOT / "tests" / group).glob("test_*.py")
+        for node in ast.parse(path.read_bytes()).body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+    ]
+    if sorted(name for _, name in names) != sorted(name for _, name in cases):
+        raise ValueError("external source and catalog disagree")
+    return names
+
+
 def verify_all(rows, jobs, sha, statuses):
     if statuses != ["success"] * 7:
         raise ValueError("required upstream job did not succeed")
@@ -183,8 +196,7 @@ def verify_all(rows, jobs, sha, statuses):
         if row["job"] not in EXTERNAL:
             continue
         cases = required_cases(row["job"])
-        module = "test_scale" if row["job"] == "bench" else "test_exports"
-        names = [(f"tests.{row['job']}.{module}", name) for _, name in cases]
+        names = external_identities(row["job"], cases)
         if (
             row["catalog"] != fingerprint(cases)
             or row["tests"] != len(cases)

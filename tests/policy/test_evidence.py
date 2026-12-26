@@ -93,14 +93,19 @@ def test_required_m4_suites(tmp_path):
         }
         for k, v in jobs.items()
     ]
-    for group, module, identifiers in (
-        ("bench", "test_scale", {"PERF-02", "PERF-03", "BENCH-06"}),
-        ("blender", "test_exports", {"GLB-01", "GLB-02", "WEB-01"}),
+    for group, identifiers in (
+        ("bench", {"PERF-02", "PERF-03", "BENCH-06"}),
+        ("blender", {"GLB-01", "GLB-02", "WEB-01"}),
     ):
         cases = required_cases(group)
         assert set(dict(cases)) == identifiers
         xml = tmp_path / "test.xml"
-        items = [f'<testcase classname="tests.{group}.{module}" name="{name}"/>' for _, name in cases]
+        items = []
+        for case, name in cases:
+            module = "test_exports" if group == "blender" else "test_scale"
+            if case == "BENCH-06":
+                module = "test_workload"
+            items.append(f'<testcase classname="tests.{group}.{module}" name="{name}"/>')
         xml.write_text("<testsuite>" + items[0] + "</testsuite>")
         with pytest.raises(ValueError, match="missing"):
             read_cases(xml, cases)
@@ -108,6 +113,10 @@ def test_required_m4_suites(tmp_path):
         rows.append(summary(group, cases, read_cases(xml, cases)[1]))
     states = ["success"] * 7
     verify_all(rows, jobs, "new", states)
+    # A passing test with the correct name but the wrong source module is not valid evidence.
+    old = fingerprint([("tests.bench.test_scale", name) for _, name in required_cases("bench")])
+    with pytest.raises(ValueError, match="external evidence"):
+        verify_all([*rows[:-2], {**rows[-2], "suite": old}, rows[-1]], jobs, "new", states)
     for key, value in (("sha", "old"), ("suite", "other"), ("catalog", "old"), ("tests", 1)):
         with pytest.raises(ValueError):
             verify_all([*rows[:-1], {**rows[-1], key: value}], jobs, "new", states)
