@@ -3,6 +3,7 @@ import sys
 import zipfile
 
 import pytest
+
 from tools.quality import ROOT, check_jobs, check_layers, check_public
 
 SOURCE = ROOT / "src" / "loomesh"
@@ -33,7 +34,7 @@ def test_layers_are_acyclic():
 
 
 def test_required_jobs_cannot_skip():
-    ok = dict(job="linux", sha="abc", result="success", tests=20)
+    ok = {"job": "linux", "sha": "abc", "result": "success", "tests": 20}
     check_jobs([ok], {"linux"}, "abc")
     for bad in [[], [ok, ok], [dict(ok, sha="wrong")], [dict(ok, tests=0)]] + [
         [dict(ok, result=status)] for status in ("skipped", "failure", "cancelled")

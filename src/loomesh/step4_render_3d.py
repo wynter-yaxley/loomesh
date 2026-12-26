@@ -8,13 +8,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 import numpy as np
-
 
 # Compact 5x7 uppercase/symbol bitmap font (no PIL dependency inside Blender)
 FONT_5X7: dict[str, list[str]] = {
@@ -146,10 +146,8 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
         scene.cycles.glossy_bounces = 2
         scene.cycles.transparent_max_bounces = 2
         scene.cycles.use_denoising = True
-        try:
+        with contextlib.suppress(Exception):
             scene.cycles.denoiser = "OPENIMAGEDENOISE"
-        except Exception:
-            pass
 
         active_device = "CPU"
         if device_pref != "CPU":
@@ -310,8 +308,8 @@ def find_view_targets(
     maps_path: Path | None,
 ) -> dict[str, tuple[Vector, float]]:
     """Return XY-aligned targets for overview, flower center, and secondary stem/leaf cluster."""
-    u_min, u_max = bounds["u_min"], bounds["u_max"]
-    v_min, v_max = bounds["v_min"], bounds["v_max"]
+    u_min = bounds["u_min"]
+    v_min = bounds["v_min"]
     mesh = obj.data
     n_verts = len(mesh.vertices)
     stride = max(1, n_verts // 200_000)

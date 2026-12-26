@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -25,14 +24,14 @@ from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filte
 try:
     from .geometry import compute_upright_rotation_2d, pixel_uv
     from .io_ply import vertex_layout
-    from .warp import bilinear_sample_f32, map_ply_grid_to_dng, bilinear_sample_rgb_u8
     from .paths import ArtifactPaths
+    from .warp import bilinear_sample_f32, bilinear_sample_rgb_u8, map_ply_grid_to_dng
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import compute_upright_rotation_2d, pixel_uv
     from io_ply import vertex_layout
-    from warp import bilinear_sample_f32, map_ply_grid_to_dng, bilinear_sample_rgb_u8
     from paths import ArtifactPaths
+    from warp import bilinear_sample_f32, bilinear_sample_rgb_u8, map_ply_grid_to_dng
 
 
 # 1.5x matches effective DNG density (~1.30 DNG px / PLY px) without bloated GLB size
@@ -202,8 +201,8 @@ def main() -> None:
 
     # 2. Build high-res albedo.png with exact pixel-center alignment to 1x textures
     t_alb = time.perf_counter()
-    W_a = int(round(W_p * ALBEDO_SCALE))
-    H_a = int(round(H_p * ALBEDO_SCALE))
+    W_a = round(W_p * ALBEDO_SCALE)
+    H_a = round(H_p * ALBEDO_SCALE)
     ix = np.arange(W_a, dtype=np.float32)
     iy = np.arange(H_a, dtype=np.float32)
     u_uv_a = (ix + 0.5) / float(W_a)
@@ -512,7 +511,7 @@ def main() -> None:
     zb_rot = cv2.rotate(zoom_bud, cv2.ROTATE_90_CLOCKWISE)
 
     panel_h = 900
-    w_ov = int(round(prev_rot.shape[1] * panel_h / prev_rot.shape[0]))
+    w_ov = round(prev_rot.shape[1] * panel_h / prev_rot.shape[0])
     ov_r = cv2.resize(prev_rot, (w_ov, panel_h), interpolation=cv2.INTER_AREA)
     z_col = np.vstack(
         [
@@ -567,8 +566,8 @@ def main() -> None:
         "roughness_size": [W_p, H_p],
         "roughness_bytes": rough_path.stat().st_size,
         "mesh_step": MESH_STEP,
-        "mesh_verts": int(len(verts_m)),
-        "mesh_tris": int(len(faces)),
+        "mesh_verts": len(verts_m),
+        "mesh_tris": len(faces),
         "mesh_bytes": mesh_path.stat().st_size,
         "bbox_min_m": [float(x) for x in bbox_min],
         "bbox_max_m": [float(x) for x in bbox_max],

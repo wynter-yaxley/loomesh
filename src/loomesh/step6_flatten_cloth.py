@@ -26,16 +26,16 @@ from scipy.sparse.linalg import spsolve
 try:
     from .geometry import compute_upright_rotation_2d, flatten_normals, pixel_uv
     from .io_ply import atomic_output, inspect_ply
-    from .contracts import PipelineConfig, add_flatten_options
-    from .warp import bilinear_sample_f32, map_ply_grid_to_dng
+    from .options import PipelineConfig, add_flatten_options
     from .paths import ArtifactPaths
+    from .warp import bilinear_sample_f32, map_ply_grid_to_dng
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import compute_upright_rotation_2d, flatten_normals, pixel_uv
     from io_ply import atomic_output, inspect_ply
-    from contracts import PipelineConfig, add_flatten_options
-    from warp import bilinear_sample_f32, map_ply_grid_to_dng
+    from options import PipelineConfig, add_flatten_options
     from paths import ArtifactPaths
+    from warp import bilinear_sample_f32, map_ply_grid_to_dng
 
 # Flattening parameters (tuned via sweep on 257x234 TPS grid)
 TPS_STEP = 8
@@ -312,11 +312,6 @@ def main() -> None:
         flush=True,
     )
 
-    origin_f32 = origin.astype(np.float32)
-    basis_f32 = basis.astype(np.float32)
-    u_min_f32 = np.float32(u_min)
-    v_max_f32 = np.float32(v_max)
-    inv_res = np.float32(1.0 / mm_per_px)
     ew = basis[2]  # float64
     eu = basis[0]
     ev = basis[1]
@@ -634,9 +629,6 @@ def main() -> None:
     # (micro-relief = height_flat - h_smooth_low; also check total height_flat negative gradient!)
     neg_dh_du = -(np.gradient(height_flat, axis=1) / mm_per_px)
     neg_dh_dv = np.gradient(height_flat, axis=0) / mm_per_px  # -(-d/drow) = +d/drow
-    res_hf = (
-        height_flat - h_smooth
-    )  # pure sub-step=4 detail isn't in h_smooth, check against full height_flat minus TPS of step=4
     h_low_on_full = cv2.resize(
         h_smooth[rows_s[:, None], cols_s[None, :]], (W_p, H_p), interpolation=cv2.INTER_LINEAR
     )
@@ -712,8 +704,8 @@ def main() -> None:
         "normal_flat_path": str(normal_path),
         "mesh_flat_path": str(mesh_path),
         "mesh_step": MESH_STEP,
-        "mesh_verts": int(len(verts_m)),
-        "mesh_tris": int(len(faces)),
+        "mesh_verts": len(verts_m),
+        "mesh_tris": len(faces),
         "mesh_bytes": int(mesh_path.stat().st_size),
         "normal_size": [W_p, H_p],
         "normal_bytes": int(normal_path.stat().st_size),
@@ -820,8 +812,8 @@ def main() -> None:
         fl_col = int(np.clip(round(float(_xs_m.mean())), 0, W_p - 1))
     else:
         _ys_v, _xs_v = np.where(valid_mask)
-        fl_row = int(round(float(_ys_v.mean())))
-        fl_col = int(round(float(_xs_v.mean())))
+        fl_row = round(float(_ys_v.mean()))
+        fl_col = round(float(_xs_v.mean()))
     axes[1, 0].axhline(
         fl_row, color="#111111", linestyle="--", linewidth=0.9, alpha=0.75, label=f"H profile y={fl_row}"
     )

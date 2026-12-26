@@ -16,7 +16,7 @@ class PipelineConfig:
     rbf_smoothing: float = 400.0
     rbf_max_mm: float = 3.0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.engine not in {"CYCLES", "BLENDER_EEVEE"}:
             raise ValueError("unsupported render engine")
         if type(self.samples) is not int or self.samples < 1:
@@ -32,52 +32,5 @@ class PipelineConfig:
                 raise ValueError(f"{field} must be finite and positive")
 
     @property
-    def candidates(self):
+    def candidates(self) -> tuple[float, ...]:
         return tuple(dict.fromkeys((self.lam2, *self.lam2_sweep)))
-
-
-def add_projection_options(parser):
-    parser.add_argument(
-        "--grid-spacing-mm",
-        type=float,
-        default=PipelineConfig.grid_spacing_mm,
-        help="PLY raster spacing (mm)",
-    )
-    parser.add_argument(
-        "--pre-sigma-mm",
-        type=float,
-        default=PipelineConfig.pre_sigma_mm,
-        help="Relief pre-filter sigma (mm)",
-    )
-
-
-def add_rbf_options(parser):
-    parser.add_argument(
-        "--rbf-smoothing",
-        type=float,
-        default=PipelineConfig.rbf_smoothing,
-        help="RBF smoothing coefficient",
-    )
-    parser.add_argument(
-        "--rbf-max-mm",
-        type=float,
-        default=PipelineConfig.rbf_max_mm,
-        help="Maximum local displacement (mm)",
-    )
-
-
-def add_flatten_options(parser):
-    parser.add_argument(
-        "--lam2",
-        type=float,
-        default=PipelineConfig.lam2,
-        help="Positive TPS smoothing coefficient (default: 1.0)",
-    )
-    parser.add_argument(
-        "--lam2-sweep",
-        type=float,
-        nargs="+",
-        default=(),
-        metavar="VALUE",
-        help="Additional positive TPS coefficients to evaluate",
-    )

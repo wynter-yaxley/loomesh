@@ -1,22 +1,22 @@
 """Command-line adapter for the public pipeline plan."""
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from loomesh.contracts import (
-    PipelineConfig,
+from loomesh.contracts import PipelineConfig
+from loomesh.options import (
     add_flatten_options,
     add_projection_options,
     add_rbf_options,
 )
-from loomesh.pipeline import plan, run
+from loomesh.pipeline import Plan, plan, run
 
 
-def parser():
+def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Map a DNG photo to a PLY scan and optionally build assets.")
     p.add_argument(
         "--artifact-dir", type=Path, help="Artifact root (LOOMESH_ARTIFACT_DIR or ./artifact)"
@@ -59,7 +59,7 @@ def parser():
     return p
 
 
-def from_args(args):
+def from_args(args: argparse.Namespace) -> Plan:
     config = PipelineConfig(
         **{name: getattr(args, name) for name in PipelineConfig.__dataclass_fields__}
     )
@@ -82,7 +82,7 @@ def from_args(args):
     )
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     p = parser()
     args = p.parse_args(argv)
     try:

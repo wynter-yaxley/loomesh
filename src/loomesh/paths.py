@@ -119,4 +119,4 @@ if __name__ == "__main__":
     for name, val in vars(ap).items():
         if isinstance(val, Path) and name != "root":
             tag = "DIR " if val.is_dir() else "FILE"
-            print(f"  {name:<28s} [{tag} exists={str(val.exists()):<5s}] {val}")
+            print(f"  {name:<28s} [{tag} exists={val.exists()!s:<5s}] {val}")

@@ -34,7 +34,7 @@ def bilinear_sample_rgb_u8(rgb_img: np.ndarray, xs: np.ndarray, ys: np.ndarray) 
     w01 = wx * (1.0 - wy)
     w10 = (1.0 - wx) * wy
     w11 = wx * wy
-    out = np.empty(xs.shape + (3,), dtype=np.uint8)
+    out = np.empty((*xs.shape, 3), dtype=np.uint8)
     for c in range(3):
         ch = rgb_img[..., c]
         val = (

@@ -34,7 +34,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.14.10", "build>=1.2", "wheel", "setuptools>=68"]
+dev = [
+    "pytest>=8", "pytest-cov>=7", "coverage[toml]>=7.11",
+    "ruff==0.14.10", "build>=1.2", "wheel", "setuptools>=68",
+    "hypothesis>=6.110", "psutil>=5.9",
+]
 # Reserved for future Transformer-based stitch recognition and segmentation models.
 ai = ["torch>=2.0"]
 
@@ -55,4 +59,19 @@ addopts = "--strict-markers --import-mode=importlib"
 [tool.ruff]
 target-version = "py310"
 line-length = 105
-extend-exclude = ["src/loomesh/step*.py"]
+
+[tool.ruff.lint]
+# C901 is checked separately against the per-function ratchet.
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "C4", "PERF", "NPY", "RUF"]
+
+[tool.pyright]
+include = ["src/loomesh"]
+# Scientific scripts use optional Blender bindings. They still receive full Ruff checks.
+exclude = ["src/loomesh/step*.py"]
+pythonVersion = "3.10"
+typeCheckingMode = "standard"
+
+[tool.coverage.run]
+branch = true
+patch = ["subprocess"]
+source = ["src/loomesh"]

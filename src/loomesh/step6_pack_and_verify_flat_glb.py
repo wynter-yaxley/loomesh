@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 import tempfile
@@ -111,9 +112,9 @@ def clear_lights_and_cameras() -> None:
     for obj in list(bpy.data.objects):
         if obj.type in ("LIGHT", "CAMERA"):
             bpy.data.objects.remove(obj, do_unlink=True)
-    for l in list(bpy.data.lights):
-        if l.users == 0:
-            bpy.data.lights.remove(l)
+    for light in list(bpy.data.lights):
+        if light.users == 0:
+            bpy.data.lights.remove(light)
     for c in list(bpy.data.cameras):
         if c.users == 0:
             bpy.data.cameras.remove(c)
@@ -269,10 +270,8 @@ def configure_cycles(width: int, height: int, samples: int = 32) -> str:
     scene.cycles.diffuse_bounces = 2
     scene.cycles.glossy_bounces = 2
     scene.cycles.use_denoising = True
-    try:
+    with contextlib.suppress(Exception):
         scene.cycles.denoiser = "OPENIMAGEDENOISE"
-    except Exception:
-        pass
 
     prefs = bpy.context.preferences.addons["cycles"].preferences
     for ct in ("OPTIX", "CUDA"):
@@ -285,7 +284,7 @@ def configure_cycles(width: int, height: int, samples: int = 32) -> str:
                     d.use = d.type == ct
                 scene.cycles.device = "GPU"
                 return f"GPU/{ct} ({matched[0].name})"
-        except Exception:
+        except Exception:  # noqa: PERF203 - Each GPU backend can fail independently.
             continue
     scene.cycles.device = "CPU"
     return "CPU"

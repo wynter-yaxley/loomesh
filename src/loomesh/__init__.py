@@ -7,4 +7,4 @@ from .paths import ArtifactPaths
 from .pipeline import plan, run
 
 __version__ = "0.1.0a1"
-__all__ = ["__version__", "ArtifactPaths", "PipelineConfig", "plan", "run"]
+__all__ = ["ArtifactPaths", "PipelineConfig", "__version__", "plan", "run"]

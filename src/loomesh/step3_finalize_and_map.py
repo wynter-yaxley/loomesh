@@ -1,24 +1,25 @@
 import argparse
+import json
 import os
 import sys
 import time
-import json
 from pathlib import Path
-import numpy as np
+
 import cv2
+import numpy as np
 from scipy.interpolate import RBFInterpolator
 
 try:
     from .io_ply import write_colors
-    from .warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
-    from .contracts import PipelineConfig, add_rbf_options
+    from .options import PipelineConfig, add_rbf_options
     from .paths import ArtifactPaths
+    from .warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from io_ply import write_colors
-    from warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
-    from contracts import PipelineConfig, add_rbf_options
+    from options import PipelineConfig, add_rbf_options
     from paths import ArtifactPaths
+    from warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
 
 
 def main() -> None:
@@ -136,10 +137,10 @@ def main() -> None:
             lx, ly = loc
             sx = sy = 0.0
             if 0 < lx < res.shape[1] - 1:
-                l, c, r = float(res[ly, lx - 1]), float(res[ly, lx]), float(res[ly, lx + 1])
-                den = l - 2 * c + r
+                left, c, r = float(res[ly, lx - 1]), float(res[ly, lx]), float(res[ly, lx + 1])
+                den = left - 2 * c + r
                 if abs(den) > 1e-6:
-                    sx = float(np.clip(0.5 * (l - r) / den, -0.5, 0.5))
+                    sx = float(np.clip(0.5 * (left - r) / den, -0.5, 0.5))
             if 0 < ly < res.shape[0] - 1:
                 u, c, d = float(res[ly - 1, lx]), float(res[ly, lx]), float(res[ly + 1, lx])
                 den = u - 2 * c + d
@@ -180,7 +181,7 @@ def main() -> None:
 
     # Fit smooth thin-plate-spline RBF with gentle smoothing & smooth radial decay outside embroidery
     s_q = 0.25
-    qw, qh = int(round(W_p * s_q)), int(round(H_p * s_q))
+    qw, qh = round(W_p * s_q), round(H_p * s_q)
     qx, qy = np.meshgrid(np.linspace(0, W_p - 1, qw), np.linspace(0, H_p - 1, qh))
     qpts = np.column_stack([qx.ravel(), qy.ravel()])
 
@@ -191,7 +192,7 @@ def main() -> None:
 
     dist_mask = np.zeros((qh, qw), dtype=np.uint8)
     for px, py in pts:
-        cv2.circle(dist_mask, (int(round(px * s_q)), int(round(py * s_q))), 1, 1, -1)
+        cv2.circle(dist_mask, (round(px * s_q), round(py * s_q)), 1, 1, -1)
     dist_map = cv2.distanceTransform(1 - dist_mask, cv2.DIST_L2, 5) / s_q
     env = np.exp(-0.5 * (np.maximum(0.0, dist_map - 100.0) / 240.0) ** 2).astype(np.float32)
 
@@ -252,8 +253,8 @@ def main() -> None:
         "flow_mag_max": float(mag.max()),
         "flow_jac_min": float(jac.min()),
         "flow_jac_max": float(jac.max()),
-        "n_patches_raw": int(len(pts_raw)),
-        "n_patches_kept": int(len(pts)),
+        "n_patches_raw": len(pts_raw),
+        "n_patches_kept": len(pts),
     }
     print("\n[Final Metrics: Pure Homography vs Homography + Smooth RBF (outlier-filtered)]", flush=True)
     for k, v in metrics.items():
@@ -374,7 +375,7 @@ def main() -> None:
     cx0, cx1 = max(0, int(xs.min()) - 60), min(W_p, int(xs.max()) + 60)
 
     pw_vis = 900
-    ph_vis = int(round((cy1 - cy0) * pw_vis / (cx1 - cx0)))
+    ph_vis = round((cy1 - cy0) * pw_vis / (cx1 - cx0))
     p1 = cv2.resize(ov_h[cy0:cy1, cx0:cx1], (pw_vis, ph_vis), interpolation=cv2.INTER_AREA)
     p2 = cv2.resize(ov_f[cy0:cy1, cx0:cx1], (pw_vis, ph_vis), interpolation=cv2.INTER_AREA)
     p3 = cv2.resize(fused_f[cy0:cy1, cx0:cx1], (pw_vis, ph_vis), interpolation=cv2.INTER_AREA)
@@ -424,7 +425,7 @@ def main() -> None:
     sheet = np.full((sheet_h, sheet_w, 3), 24, dtype=np.uint8)
     cv2.putText(
         sheet,
-        f"Left: Pure Homography + normal_hf red  |  Mid: Homog+SmoothRBF + normal_hf red  |  Right: Final Color x Relief (homog_plus_rbf)",
+        "Left: Pure Homography + normal_hf red  |  Mid: Homog+SmoothRBF + normal_hf red  |  Right: Final Color x Relief (homog_plus_rbf)",
         (18, 36),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.72,
@@ -446,7 +447,7 @@ def main() -> None:
             cx = ci * (cell_w + col_gap)
             ih, iw = img.shape[:2]
             sc = min(cell_w / iw, cell_h / ih)
-            nw, nh = int(round(iw * sc)), int(round(ih * sc))
+            nw, nh = round(iw * sc), round(ih * sc)
             res = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_CUBIC if sc > 1 else cv2.INTER_AREA)
             ox = cx + (cell_w - nw) // 2
             oy = ry + hdr_h + (cell_h - nh) // 2
@@ -497,8 +498,6 @@ def main() -> None:
     u_min = float(frame["u_min"])
     v_max = float(frame["v_max"])
     mm_per_px = float(frame["mm_per_px"])
-    grid_w = int(frame["grid_w"])
-    grid_h = int(frame["grid_h"])
     inv_res = 1.0 / mm_per_px
 
     b00, b01, b02 = float(basis[0, 0]), float(basis[0, 1]), float(basis[0, 2])

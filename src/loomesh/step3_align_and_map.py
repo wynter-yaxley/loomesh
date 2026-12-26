@@ -1,11 +1,12 @@
 import argparse
+import json
 import os
 import sys
 import time
-import json
 from pathlib import Path
-import numpy as np
+
 import cv2
+import numpy as np
 
 try:
     from .paths import ArtifactPaths
@@ -33,9 +34,7 @@ def main() -> None:
     m = np.load(os.path.join(WORK, "ply_maps.npz"))
     normal_hf = m["normal_hf"].astype(np.float32)
     inner_mask = m["inner_mask"].astype(bool)
-    height_map = m["height_map"].astype(np.float32)
     height_hp = m["height_hp"].astype(np.float32)
-    valid_mask = m["valid_mask"].astype(bool)
 
     H_d, W_d = dng_feat.shape
     H_p, W_p = normal_hf.shape
@@ -57,7 +56,6 @@ def main() -> None:
     )
 
     ply_raw = np.where(inner_clean, normal_hf, 0.0).astype(np.float32)
-    ply_norm = np.clip(ply_raw / max(p995, 1e-6), 0.0, 1.0).astype(np.float32)
     ply_sub = np.clip((ply_raw - p50) / max(p995 - p50, 1e-6), 0.0, 1.0).astype(np.float32)
     ply_sub[~inner_clean] = 0.0
 
@@ -159,8 +157,8 @@ def main() -> None:
             base = cv2.flip(d_sb, 1) if flip else d_sb
             for sc in scales:
                 f_inv = 1.0 / float(sc)
-                tw = max(16, int(round(base.shape[1] * f_inv)))
-                th = max(16, int(round(base.shape[0] * f_inv)))
+                tw = max(16, round(base.shape[1] * f_inv))
+                th = max(16, round(base.shape[0] * f_inv))
                 if tw >= p_small.shape[1] or th >= p_small.shape[0]:
                     continue
                 tmpl0 = cv2.GaussianBlur(
@@ -206,7 +204,7 @@ def main() -> None:
         print(f"[Coarse {label}] ({time.time() - ts:.2f}s) gap12={gap:.4f}", flush=True)
         for i, d in enumerate(distinct, 1):
             print(
-                f"  #{i}: ncc={d[0]:.4f} flip={str(d[1]):5s} ang_d2p={d[2]:5.1f} scale(d/p)={d[3]:.4f} ply_c=({d[4]:.1f},{d[5]:.1f})",
+                f"  #{i}: ncc={d[0]:.4f} flip={d[1]!s:5s} ang_d2p={d[2]:5.1f} scale(d/p)={d[3]:.4f} ply_c=({d[4]:.1f},{d[5]:.1f})",
                 flush=True,
             )
         return distinct, gap, (dx0, dy0, d_crop.shape[1], d_crop.shape[0])
@@ -249,13 +247,13 @@ def main() -> None:
         d_sb = cv2.resize(base, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
         scales = sc0 * np.linspace(0.90, 1.12, 12)
         angles = ang0 + np.arange(-8, 9, 1, dtype=np.float32)
-        win_r = int(round(120 * p_s)) + 10
+        win_r = round(120 * p_s) + 10
 
         best = None
         for sc in scales:
             f_inv = 1.0 / float(sc)
-            tw = max(16, int(round(d_sb.shape[1] * f_inv)))
-            th = max(16, int(round(d_sb.shape[0] * f_inv)))
+            tw = max(16, round(d_sb.shape[1] * f_inv))
+            th = max(16, round(d_sb.shape[0] * f_inv))
             if tw >= p_small.shape[1] or th >= p_small.shape[0]:
                 continue
             tmpl0 = cv2.GaussianBlur(
@@ -353,10 +351,10 @@ def main() -> None:
         ]
         for pw, sigma, mtype, iters, eps in levels:
             s_p = pw / float(W_p)
-            ph = int(round(H_p * s_p))
+            ph = round(H_p * s_p)
             s_d = min(1.0, max(0.15, (s_p / max(fine_c[3], 0.1)) * 1.1))
-            dw = int(round(W_d * s_d))
-            dh = int(round(H_d * s_d))
+            dw = round(W_d * s_d)
+            dh = round(H_d * s_d)
 
             p_lvl = cv2.resize(
                 ply_f, (pw, ph), interpolation=cv2.INTER_AREA if s_p < 1 else cv2.INTER_LINEAR
@@ -379,7 +377,7 @@ def main() -> None:
             d_mask_lvl = cv2.resize(
                 (dng_feat > 0.08).astype(np.uint8), (dw, dh), interpolation=cv2.INTER_NEAREST
             )
-            r_d = max(12, int(round(65 * s_d)))
+            r_d = max(12, round(65 * s_d))
             d_mask_dil = cv2.dilate(
                 d_mask_lvl, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_d + 1, 2 * r_d + 1))
             )
@@ -437,14 +435,14 @@ def main() -> None:
             f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: solid={n_emb_solid:.4f} mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}",
             flush=True,
         )
-        return dict(
-            n_solid=n_solid,
-            n_mix=n_mix,
-            n_edge=n_edge,
-            n_emb_mix=n_emb_mix,
-            n_emb_solid=n_emb_solid,
-            n_emb_edge=n_emb_edge,
-        )
+        return {
+            "n_solid": n_solid,
+            "n_mix": n_mix,
+            "n_edge": n_edge,
+            "n_emb_mix": n_emb_mix,
+            "n_emb_solid": n_emb_solid,
+            "n_emb_edge": n_emb_edge,
+        }
 
     ev_a = eval_H(H_a, "H_a(mix55)")
     ev_b = eval_H(H_b, "H_b(mix37)")
@@ -479,7 +477,7 @@ def main() -> None:
     warped_edge_homog = warp_dng_to_ply(dng_edge, H_ply_to_dng, border=0.0)
 
     s_f = 0.5
-    fw, fh = int(round(W_p * s_f)), int(round(H_p * s_f))
+    fw, fh = round(W_p * s_f), round(H_p * s_f)
 
     ply_fl = cv2.GaussianBlur(cv2.resize(ply_sub, (fw, fh), interpolation=cv2.INTER_AREA), (0, 0), 1.5)
     dng_fl = cv2.GaussianBlur(
@@ -677,7 +675,7 @@ def main() -> None:
     p2 = ov_f[cy0:cy1, cx0:cx1]
     p3 = fused[cy0:cy1, cx0:cx1]
     pw_vis = 900
-    ph_vis = int(round(p1.shape[0] * pw_vis / p1.shape[1]))
+    ph_vis = round(p1.shape[0] * pw_vis / p1.shape[1])
     p1 = cv2.resize(p1, (pw_vis, ph_vis), interpolation=cv2.INTER_AREA)
     p2 = cv2.resize(p2, (pw_vis, ph_vis), interpolation=cv2.INTER_AREA)
     p3 = cv2.resize(p3, (pw_vis, ph_vis), interpolation=cv2.INTER_AREA)

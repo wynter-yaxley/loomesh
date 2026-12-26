@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Collection
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from .contracts import PipelineConfig
 from .manifest import SCHEMA, checked_outputs, digest, key_for, publish, read_current, reusable
-from .paths import ArtifactPaths, PACKAGE_DIR, resolve_blender
+from .paths import PACKAGE_DIR, ArtifactPaths, resolve_blender
 
 
 @dataclass(frozen=True)
@@ -40,16 +42,16 @@ class Plan:
 
 
 def plan(
-    artifact_dir=None,
+    artifact_dir: str | Path | None = None,
     *,
-    ply=None,
-    dng=None,
-    targets=("colored_ply",),
-    config=None,
-    skip=(),
-    python=sys.executable,
-    blender=None,
-    force=False,
+    ply: str | Path | None = None,
+    dng: str | Path | None = None,
+    targets: Collection[str] = ("colored_ply",),
+    config: PipelineConfig | None = None,
+    skip: Collection[str] = (),
+    python: str | Path = sys.executable,
+    blender: str | Path | None = None,
+    force: bool = False,
 ) -> Plan:
     """Select only requested dependencies. This function never creates directories."""
     ap = ArtifactPaths(artifact_dir, ply, dng)
@@ -145,7 +147,7 @@ def plan(
     )
 
 
-def command(task, stage, work):
+def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
     script = str(PACKAGE_DIR / stage.script)
     cmd = (
         [task.blender, "--background", "--python-exit-code", "1", "--python", script, "--"]
@@ -162,7 +164,7 @@ def command(task, stage, work):
     return [*cmd, *stage.flags]
 
 
-def preview(task):
+def preview(task: Plan) -> None:
     print("=== PATH CHECK (DRY RUN) ===")
     for name in (
         "root",
@@ -181,7 +183,7 @@ def preview(task):
         print(label, subprocess.list2cmdline(command(task, stage, task.paths)))
 
 
-def execute(stage, cmd, work):
+def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
     print(f"[{stage.name}] {subprocess.list2cmdline(cmd)}", flush=True)
     result = subprocess.run(cmd)
     if result.returncode:
@@ -202,7 +204,7 @@ def _validate_report(stage, folder):
 
 
 def _backend(stage, task):
-    from importlib.metadata import version, PackageNotFoundError
+    from importlib.metadata import PackageNotFoundError, version
 
     if stage.blender:
         exe = shutil.which(task.blender)
@@ -210,16 +212,20 @@ def _backend(stage, task):
             raise FileNotFoundError(f"Blender executable not found: {task.blender}")
         stat = Path(exe).stat()
         return {"blender": key_for([exe, stat.st_size, stat.st_mtime_ns])}
-    packages = {}
-    for library in ("numpy", "scipy", "opencv-python", "rawpy", "matplotlib"):
+
+    def installed(library: str) -> str:
         try:
-            packages[library] = version(library)
+            return version(library)
         except PackageNotFoundError:
-            packages[library] = "unknown"
+            return "unknown"
+
+    packages = {
+        lib: installed(lib) for lib in ("numpy", "scipy", "opencv-python", "rawpy", "matplotlib")
+    }
     return {"python": key_for([task.python, sys.version]), **packages}
 
 
-def run(task: Plan, *, dry_run=False):
+def run(task: Plan, *, dry_run: bool = False) -> dict[str, Any] | None:
     """Execute a planned run. A failed attempt never publishes a successful snapshot."""
     if dry_run:
         return preview(task)
