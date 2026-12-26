@@ -29,7 +29,7 @@ LooMesh is an open-source digitization pipeline that fuses industrial **3D geome
 
 ## Installation
 
-Requires **Python ≥ 3.10**. Headless **Blender** (accessible on `PATH` or via `BLENDER_BIN`) is optional and only required for `--render`, `--assets`, and `--flatten` Blender verification/export steps.
+Requires **Python ≥ 3.10**. Only `--render` and the default Blender asset backend require **Blender** on `PATH` or via `BLENDER_BIN`.
 
 ```bash
 git clone https://github.com/wynter-yaxley/loomesh.git
@@ -85,6 +85,16 @@ artifact/
 | 6a | `step6_flatten_cloth.py` | Weighted biharmonic cloth flattening with stitch relief preservation |
 | 6b | `step6_pack_and_verify_flat_glb.py` | Export and verify flattened `.glb` / `.blend` in Blender |
 
+## Display textures and Blender-free export
+
+```sh
+loomesh --artifact-dir ./artifact --assets --flatten --glb-backend python --denoise-cloth --deshadow
+```
+
+Use `--assets` for the original mesh, `--flatten` for the flattened mesh, or both. Python writes self-contained `preview/*_web.glb` and `preview/*_flattened_web.glb` without a blend file or Blender renders. Omit `--glb-backend python` to use the same display maps in Blender.
+
+Both corrections are opt-in and preserve the original bakes, decoded image and research PLYs. Illumination estimation can confuse slow dye variations with shadows. Use `--web-max-texture 1024` to limit embedded textures while retaining the mesh. See `qa/web_glb*.json` for texture resampling errors and file size.
+
 ## Reproducible runs
 
 Use `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` for a research PLY without Blender.
@@ -107,6 +117,10 @@ The last successful run is recorded in `.loomesh/current.json` inside the artifa
 | `--engine` | `CYCLES` | Step 4 renderer |
 | `--samples` | `24` | Step 4 samples per panel |
 | `--decimate-ratio` | `1.0` | Step 4 ratio in (0, 1] |
+| `--denoise-cloth` | `False` | Smooth cloth normals outside the stitch guard band |
+| `--deshadow` | `False` | Save the gain field and derive a corrected display albedo |
+| `--glb-backend` | `blender` | Use python to export GLB without Blender |
+| `--web-max-texture` | `0` | Maximum Python GLB texture edge in pixels, 0 for original size |
 
 ```python
 from loomesh import PipelineConfig, plan, run

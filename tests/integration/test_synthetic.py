@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from loomesh import pipeline, step1_decode_dng
-from loomesh.manifest import read_current
+from loomesh.manifest import digest, read_current
 from tools.synthetic import SPOTS, photo, scan
 
 
@@ -76,3 +76,66 @@ def test_synthetic_pipeline(tmp_path, monkeypatch):
         assert validity["feature"].shape == cv2.imread(str(ap.roughness_png)).shape[:2]
     assert cv2.imread(str(ap.normal_flat_png)).std() > 1
     assert all(s["cached"] for s in pipeline.run(task)["stages"].values())
+
+    _verify_display(ap, ply, photo)
+
+
+def _verify_display(ap, ply, photo):
+    from loomesh import PipelineConfig
+    from loomesh.display import relight
+    from tools.gltf import read_glb, verify_mesh
+
+    config = PipelineConfig(denoise_cloth=True, deshadow=True, glb_backend="python")
+
+    def task(settings):
+        return pipeline.plan(
+            ap.root,
+            ply=ply,
+            dng=photo,
+            targets=["assets", "flatten"],
+            config=settings,
+            blender="missing-blender",
+        )
+
+    preserved = {
+        p: digest(p)
+        for p in (
+            ply,
+            photo,
+            ap.dng_linear,
+            ap.dng_srgb,
+            ap.albedo_png,
+            ap.normal_flat_png,
+            ap.colored_ply,
+            ap.flattened_colored_ply,
+        )
+    }
+    result = pipeline.run(task(config))
+    assert set(result["stages"]) == {"1", "2", "3a", "3b", "5a", "6a", "display", "5c", "6c"}
+    assert result["stages"]["6a"]["cached"]
+    assert all(digest(p) == sha for p, sha in preserved.items())
+
+    def image(path):
+        return cv2.imread(str(path))
+
+    with np.load(ap.texture_validity) as mask:
+        protected = cv2.dilate(mask["embroidery"].astype("u1"), np.ones((5, 5), np.uint8)).astype(bool)
+    assert protected.any()
+    for flat, glb, source in [
+        (False, ap.web_glb, ap.mesh_data),
+        (True, ap.web_flat_glb, ap.mesh_data_flat),
+    ]:
+        textures = ap.pbr_textures(flat, True, True)
+        reference = ap.pbr_textures(flat, False, False)
+        np.testing.assert_array_equal(image(textures[2])[protected], image(reference[2])[protected])
+        with np.load(source) as mesh:
+            verify_mesh(*read_glb(glb), mesh, [image(p) for p in textures])
+    source = image(ap.albedo_png)[:, :, ::-1]
+    np.testing.assert_array_equal(
+        relight(source, np.load(ap.illumination_gain)), image(ap.display_albedo_png)[:, :, ::-1]
+    )
+    assert all(s["cached"] for s in pipeline.run(task(config))["stages"].values())
+    limited = pipeline.run(task(replace(config, web_max_texture=96)))
+    assert {k for k, v in limited["stages"].items() if not v["cached"]} == {"5c", "6c"}
+    assert all(digest(p) == sha for p, sha in preserved.items())
+    assert not ap.blend.exists() and not ap.glb.exists()

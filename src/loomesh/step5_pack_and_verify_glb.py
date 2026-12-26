@@ -19,10 +19,12 @@ import numpy as np
 
 try:
     from .asset_checks import verify_import
+    from .options import add_display_options
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from asset_checks import verify_import
+    from options import add_display_options
     from paths import ArtifactPaths
 
 
@@ -32,6 +34,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Step 5b: Pack PBR mesh to GLB/.blend and verify in Blender")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
+    add_display_options(p)
     return p.parse_args(argv)
 
 
@@ -412,9 +415,7 @@ def main() -> None:
     clear_scene()
     obj = build_suxiu_object(
         ap.mesh_data,
-        ap.albedo_png,
-        ap.roughness_png,
-        ap.normal_png,
+        *ap.pbr_textures(False, args.denoise_cloth, args.deshadow),
     )
 
     # Set up nice default camera + soft sun in the saved .blend file so double-clicking looks great immediately

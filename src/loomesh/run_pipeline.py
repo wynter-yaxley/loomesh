@@ -9,6 +9,7 @@ if not __package__:
 
 from loomesh.contracts import PipelineConfig
 from loomesh.options import (
+    add_export_options,
     add_flatten_options,
     add_projection_options,
     add_rbf_options,
@@ -27,11 +28,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--blender", type=Path, help="Blender executable (BLENDER_BIN or PATH)")
     for flag, help_text in (
         ("render", "Render colored PLY in Blender"),
-        ("assets", "Bake and verify GLB"),
-        ("flatten", "Flatten and verify GLB"),
+        ("assets", "Bake and export GLB"),
+        ("flatten", "Flatten and export GLB"),
         ("flatten-ply", "Flatten research PLY without Blender"),
     ):
         p.add_argument("--" + flag, action="store_true", help=help_text)
+    add_export_options(p)
     add_flatten_options(p)
     add_projection_options(p)
     add_rbf_options(p)

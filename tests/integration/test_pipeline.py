@@ -258,3 +258,44 @@ def test_manifest_cannot_replace_source(inputs, fake):
     with pytest.raises(ValueError, match="aliases input"):
         run(plan(**{**inputs, "dng": current}))
     assert current.read_bytes() == saved
+
+
+def test_export_options_and_failure(inputs, fake):
+    for kw in (
+        {"denoise_cloth": 1},
+        {"deshadow": "yes"},
+        {"glb_backend": "other"},
+        {"web_max_texture": -2},
+        {"web_max_texture": True},
+        {"web_max_texture": 64},
+    ):
+        with pytest.raises(ValueError):
+            PipelineConfig(**kw)
+    with pytest.raises(ValueError, match="require"):
+        plan(**inputs, config=PipelineConfig(deshadow=True))
+    task = plan(
+        **inputs, targets=["assets", "flatten"], config=PipelineConfig(deshadow=True, denoise_cloth=True)
+    )
+    assert [s.name for s in task.stages][-3:] == ["display", "5b", "6b"]
+    for stage in task.stages[-2:]:
+        assert stage.blender and "display" in stage.needs
+        assert {"--denoise-cloth", "--deshadow"} <= set(stage.flags)
+    flags = ["--assets", "--glb-backend", "python", "--deshadow", "--web-max-texture", "512"]
+    portable = from_args(parser().parse_args(flags))
+    expected = plan(
+        targets=["assets"],
+        config=PipelineConfig(deshadow=True, glb_backend="python", web_max_texture=512),
+    )
+    assert portable.stages == expected.stages
+    assert not any(s.blender for s in portable.stages)
+    assert portable.stages[-2].outputs == (
+        "processed/textures/albedo_display.png",
+        "cache/illumination_gain.npy",
+    )
+    flat = plan(
+        **inputs, targets=["flatten"], config=PipelineConfig(denoise_cloth=True, glb_backend="python")
+    )
+    assert flat.stages[-2].outputs == ("processed/textures/normal_flat_display.png",)
+    with pytest.raises(RuntimeError, match="incomplete Python GLB"):
+        run(flat)
+    assert not (flat.paths.root / ".loomesh/current.json").exists()

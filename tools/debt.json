@@ -4,8 +4,6 @@
   "src/loomesh/manifest.py:publish:depth": 5,
   "src/loomesh/pipeline.py:_run_locked:complexity": 11,
   "src/loomesh/pipeline.py:_run_locked:depth": 5,
-  "src/loomesh/pipeline.py:plan:complexity": 11,
-  "src/loomesh/pipeline.py:plan:function": 101,
   "src/loomesh/pipeline.py:plan:parameters": 9,
   "src/loomesh/step1_decode_dng.py:_extract_panel_feature:function": 101,
   "src/loomesh/step1_decode_dng.py:_read_dng_tags:depth": 5,
@@ -29,12 +27,12 @@
   "src/loomesh/step4_render_3d.py:module": 592,
   "src/loomesh/step5_build_glb_assets.py:main:function": 350,
   "src/loomesh/step5_pack_and_verify_glb.py:draw_text:depth": 5,
-  "src/loomesh/step5_pack_and_verify_glb.py:main:function": 151,
+  "src/loomesh/step5_pack_and_verify_glb.py:main:function": 149,
   "src/loomesh/step6_flatten_cloth.py:main:complexity": 23,
   "src/loomesh/step6_flatten_cloth.py:main:depth": 5,
   "src/loomesh/step6_flatten_cloth.py:main:function": 610,
   "src/loomesh/step6_flatten_cloth.py:module": 698,
   "src/loomesh/step6_pack_and_verify_flat_glb.py:draw_text:depth": 5,
-  "src/loomesh/step6_pack_and_verify_flat_glb.py:main:function": 154,
+  "src/loomesh/step6_pack_and_verify_flat_glb.py:main:function": 152,
   "tools/quality.py:check_layers:complexity": 14
 }

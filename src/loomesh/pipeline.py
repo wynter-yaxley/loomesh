@@ -19,16 +19,19 @@ from .manifest import SCHEMA, checked_outputs, digest, key_for, publish, read_cu
 from .paths import PACKAGE_DIR, ArtifactPaths, resolve_blender
 
 HELPERS = {
-    "5b": ("asset_checks",),
-    "6b": ("asset_checks",),
+    "5b": ("asset_checks", "paths", "options", "contracts"),
+    "6b": ("asset_checks", "paths", "options", "contracts"),
+    "display": ("display", "paths", "options", "contracts"),
+    "5c": ("portable", "io_ply", "paths", "options", "contracts", "manifest"),
+    "6c": ("portable", "io_ply", "paths", "options", "contracts", "manifest"),
     "1": ("radiometry",),
     "2": ("geometry", "io_ply"),
     "3a": ("registration", "warp"),
     "3b": ("warp", "io_ply", "registration"),
-    "5a": ("geometry", "warp", "io_ply"),
+    "5a": ("geometry", "warp", "io_ply", "surface"),
     "6a": ("geometry", "warp", "io_ply", "surface"),
 }
-REVISIONS = {"5b": 2, "6b": 2, "1": 2, "3a": 4, "3b": 3, "5a": 2, "6a": 3}
+REVISIONS = {"5b": 3, "6b": 3, "1": 2, "3a": 4, "3b": 3, "5a": 3, "6a": 3}
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,15 @@ def plan(
             ],
             True,
         )
+    _asset_stages(add, cfg, wanted)
+    if set(skip) - {"1", "2", "3a", "3b"}:
+        raise ValueError("invalid stage to skip")
+    return Plan(
+        ap, cfg, tuple(stages), frozenset(skip), str(python), str(blender or resolve_blender()), force
+    )
+
+
+def _asset_stages(add, cfg, wanted):
     if wanted & {"assets", "flatten"}:
         full = "assets" in wanted
         add(
@@ -132,14 +144,6 @@ def plan(
             + (" mesh_data normal_png assets_meta glb_normal_preview" if full else ""),
             [] if full else ["--textures-only"],
         )
-        if full:
-            add(
-                "5b",
-                "step5_pack_and_verify_glb",
-                "5a",
-                "glb blend glb_verify_report glb_render_check",
-                external=True,
-            )
     if wanted & {"flatten", "flattened_ply"}:
         flags = ["--lam2", str(cfg.lam2)]
         if cfg.lam2_sweep:
@@ -150,19 +154,71 @@ def plan(
         else:
             flags.append("--ply-only")
         add("6a", "step6_flatten_cloth", "1 2 3b", fields, flags)
+
+    _export_stages(add, cfg, wanted)
+
+
+def _export_stages(add, cfg, wanted):
+    if not wanted & {"assets", "flatten"}:
+        if cfg.denoise_cloth or cfg.deshadow or cfg.glb_backend != "blender":
+            raise ValueError("display options require --assets or --flatten")
+        return
+    flags = []
+    if cfg.denoise_cloth:
+        flags.append("--denoise-cloth")
+    if cfg.deshadow:
+        flags.append("--deshadow")
+    if flags:
+        _display_stage(add, cfg, wanted, flags)
+    if "assets" in wanted:
+        _pack(add, cfg, False, flags)
+    if "flatten" in wanted:
+        _pack(add, cfg, True, flags)
+
+
+def _display_stage(add, cfg, wanted, flags):
+    deps = "2 5a"
+    outputs = []
+    options = flags.copy()
+    if cfg.deshadow:
+        outputs.extend(["display_albedo_png", "illumination_gain"])
+    if cfg.denoise_cloth:
+        if "assets" in wanted:
+            options.append("--regular")
+            outputs.append("display_normal_png")
         if "flatten" in wanted:
-            add(
-                "6b",
-                "step6_pack_and_verify_flat_glb",
-                "5a 6a",
-                "flattened_glb flattened_blend flattened_glb_verify_report flattened_glb_render_check",
-                external=True,
-            )
-    if set(skip) - {"1", "2", "3a", "3b"}:
-        raise ValueError("invalid stage to skip")
-    return Plan(
-        ap, cfg, tuple(stages), frozenset(skip), str(python), str(blender or resolve_blender()), force
-    )
+            options.append("--flat")
+            outputs.append("display_normal_flat_png")
+            deps += " 6a"
+    add("display", "step_display", deps, " ".join(outputs), options)
+
+
+def _pack(add, cfg, flat, flags):
+    needs = ("5a 6a" if flat else "5a") + (" display" if flags else "")
+    if cfg.glb_backend == "python":
+        opts = [*flags, "--web-max-texture", str(cfg.web_max_texture)]
+        if flat:
+            opts.append("--flat")
+        outputs = "web_flat_glb web_flat_report" if flat else "web_glb web_report"
+        add("6c" if flat else "5c", "step_portable", needs, outputs, opts)
+    elif flat:
+        add(
+            "6b",
+            "step6_pack_and_verify_flat_glb",
+            needs,
+            "flattened_glb flattened_blend flattened_glb_verify_report flattened_glb_render_check",
+            flags,
+            external=True,
+        )
+    else:
+        add(
+            "5b",
+            "step5_pack_and_verify_glb",
+            needs,
+            "glb blend glb_verify_report glb_render_check",
+            flags,
+            external=True,
+        )
 
 
 def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
@@ -192,6 +248,8 @@ def preview(task: Plan) -> None:
         "flattened_colored_ply",
         "glb",
         "flattened_glb",
+        "web_glb",
+        "web_flat_glb",
     ):
         path = getattr(task.paths, name)
         print(f"{name}: {path} (exists={path.exists()})")
@@ -209,6 +267,16 @@ def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
 
 
 def _validate_report(stage, folder):
+    if stage.name in {"5c", "6c"}:
+        glb, report = stage.outputs
+        data = json.loads((folder / report).read_bytes())
+        if (
+            data.get("glb_bytes") != (folder / glb).stat().st_size
+            or data.get("sha256") != digest(folder / glb)
+            or not data.get("faces")
+        ):
+            raise RuntimeError(f"{stage.name}: incomplete Python GLB verification")
+        return
     if stage.name not in {"5b", "6b"}:
         return
     glb, blend, report, _ = stage.outputs

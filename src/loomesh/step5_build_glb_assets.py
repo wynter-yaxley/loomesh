@@ -25,12 +25,14 @@ try:
     from .geometry import compute_upright_rotation_2d, pixel_uv
     from .io_ply import vertex_layout
     from .paths import ArtifactPaths
+    from .surface import EMB_THRESH
     from .warp import bilinear_sample_f32, sample_photo, selected_flow
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import compute_upright_rotation_2d, pixel_uv
     from io_ply import vertex_layout
     from paths import ArtifactPaths
+    from surface import EMB_THRESH
     from warp import bilinear_sample_f32, sample_photo, selected_flow
 
 
@@ -154,11 +156,12 @@ def aggregate_high_res_normals(
     return N_high, closed_mask
 
 
-def _save_validity(ap, valid_hr, measured, valid_mask, feat_valid):
+def _save_validity(ap, valid_hr, measured, valid_mask, feat_valid, feat_w):
     np.savez_compressed(
         ap.texture_validity,
         albedo=valid_hr & measured,
         feature=valid_mask & feat_valid,
+        embroidery=(feat_w > EMB_THRESH) & valid_mask & feat_valid,
         invalid_albedo=int((valid_hr & ~measured).sum()),
         invalid_feature=int((valid_mask & ~feat_valid).sum()),
     )
@@ -240,7 +243,7 @@ def main() -> None:
     t_r = time.perf_counter()
     col_1, row_1 = np.meshgrid(np.arange(W_p, dtype=np.float32), np.arange(H_p, dtype=np.float32))
     feat_w, feat_valid = sample_photo(dng_feat, col_1, row_1, flow_dx, flow_dy, H_ply_to_dng)
-    _save_validity(ap, valid_hr, measured, valid_mask, feat_valid)
+    _save_validity(ap, valid_hr, measured, valid_mask, feat_valid, feat_w)
     feat_w = np.clip(feat_w, 0.0, 1.0)
     feat_w = gaussian_filter(feat_w, sigma=ROUGH_SMOOTH_SIGMA_PX, mode="nearest")
     feat_w = np.clip(feat_w, 0.0, 1.0)

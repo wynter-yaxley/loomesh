@@ -19,10 +19,12 @@ import numpy as np
 
 try:
     from .asset_checks import verify_import
+    from .options import add_display_options
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from asset_checks import verify_import
+    from options import add_display_options
     from paths import ArtifactPaths
 
 
@@ -34,6 +36,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
+    add_display_options(p)
     return p.parse_args(argv)
 
 
@@ -409,9 +412,7 @@ def main() -> None:
     clear_scene()
     obj = build_suxiu_flat_object(
         ap.mesh_data_flat,
-        ap.albedo_png,
-        ap.roughness_png,
-        ap.normal_flat_png,
+        *ap.pbr_textures(True, args.denoise_cloth, args.deshadow),
     )
 
     center = Vector((0.0, 0.0, 0.0))

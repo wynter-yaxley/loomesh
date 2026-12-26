@@ -76,6 +76,16 @@ class ArtifactPaths:
         self.normal_flat_png = self.textures / "normal_flat.png"
         self.roughness_png = self.textures / "roughness.png"
 
+        self.display_normal_png = self.textures / "normal_display.png"
+        self.display_normal_flat_png = self.textures / "normal_flat_display.png"
+        self.display_albedo_png = self.textures / "albedo_display.png"
+        self.illumination_gain = self.cache / "illumination_gain.npy"
+
+        self.web_glb = self.preview / f"{self.stem}_web.glb"
+        self.web_flat_glb = self.preview / f"{self.stem}_flattened_web.glb"
+        self.web_report = self.qa / "web_glb.json"
+        self.web_flat_report = self.qa / "web_glb_flat.json"
+
         # Previews
         self.glb = self.preview / f"{self.stem}.glb"
         self.flattened_glb = self.preview / f"{self.stem}_flattened.glb"
@@ -108,6 +118,13 @@ class ArtifactPaths:
         self.flatten_surface = self.cache / "flatten_surface.npz"
         self.mesh_data = self.cache / "mesh_data.npz"
         self.mesh_data_flat = self.cache / "mesh_data_flat.npz"
+
+    def pbr_textures(self, flat: bool, denoise_cloth: bool, deshadow: bool) -> tuple[Path, Path, Path]:
+        """Return only the maps selected by this invocation, regardless of older files."""
+        normal = self.normal_flat_png if flat else self.normal_png
+        if denoise_cloth:
+            normal = self.display_normal_flat_png if flat else self.display_normal_png
+        return (self.display_albedo_png if deshadow else self.albedo_png, self.roughness_png, normal)
 
     def ensure_dirs(self) -> None:
         for d in (self.processed, self.textures, self.preview, self.qa, self.cache):

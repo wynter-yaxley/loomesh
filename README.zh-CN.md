@@ -29,7 +29,7 @@ LooMesh 是一套面向刺绣与传统纺织类文化遗产的开源三维数字
 
 ## 安装
 
-需要 **Python ≥ 3.10**。无头 **Blender**（加入 `PATH` 或通过环境变量 `BLENDER_BIN` 指定）为可选依赖，仅在执行 `--render`、`--assets` 与 `--flatten` 的 Blender 打包/渲染验证步骤时需要。
+需要 **Python ≥ 3.10**。仅 `--render` 和默认的 Blender 资产后端需要 **Blender**，可通过 `BLENDER_BIN` 或 `PATH` 指定。
 
 ```bash
 git clone https://github.com/wynter-yaxley/loomesh.git
@@ -85,6 +85,16 @@ artifact/
 | 6a | `step6_flatten_cloth.py` | 加权双调和底布褶皱展平、法向校正与微观针脚高度保留 |
 | 6b | `step6_pack_and_verify_flat_glb.py` | 在 Blender 中导出展平版 `.glb`/`.blend` 并完成回导渲染验证 |
 
+## 展示贴图与免 Blender 导出
+
+```sh
+loomesh --artifact-dir ./artifact --assets --flatten --glb-backend python --denoise-cloth --deshadow
+```
+
+`--assets` 生成普通版，`--flatten` 生成展平版，可单独使用。Python 后端输出自包含的 `preview/*_web.glb` 和 `preview/*_flattened_web.glb`，不生成 blend 或 Blender 渲染。移除 `--glb-backend python` 即可将相同展示贴图用于 Blender 导出。
+
+两项修正默认关闭。原始烘焙贴图、显影和科研 PLY 均保留。去影用底布估计平滑光场，无法区分缓慢变化的染色与阴影。可用 `--web-max-texture 1024` 限制嵌入贴图尺寸，保留网格。查看 `qa/web_glb*.json` 了解纹理降采样误差和文件大小。
+
 ## 复现与科研展平
 
 使用 `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` 可在没有 Blender 时生成展平 PLY。
@@ -106,6 +116,10 @@ artifact/
 | `--engine` | `CYCLES` | 第 4 步渲染引擎 |
 | `--samples` | `24` | 第 4 步每视角采样数 |
 | `--decimate-ratio` | `1.0` | 第 4 步减面比例，范围 (0, 1] |
+| `--denoise-cloth` | `False` | 仅平滑底布区法线，保护针脚与边界 |
+| `--deshadow` | `False` | 保存增益场并派生去影颜色贴图 |
+| `--glb-backend` | `blender` | 可选 python，无需 Blender 即可导出 GLB |
+| `--web-max-texture` | `0` | Python 导出贴图最长边像素，0 保持原尺寸 |
 
 ```python
 from loomesh import PipelineConfig, plan, run

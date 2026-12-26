@@ -16,7 +16,23 @@ class PipelineConfig:
     rbf_smoothing: float = 400.0
     rbf_max_mm: float = 3.0
 
+    denoise_cloth: bool = False
+    deshadow: bool = False
+    glb_backend: str = "blender"
+    web_max_texture: int = 0
+
+    def _validate_presentation(self) -> None:
+        if type(self.denoise_cloth) is not bool or type(self.deshadow) is not bool:
+            raise ValueError("denoise_cloth and deshadow must be boolean")
+        if self.glb_backend not in ("blender", "python"):
+            raise ValueError("glb_backend must be blender or python")
+        if type(self.web_max_texture) is not int or self.web_max_texture < 0:
+            raise ValueError("web_max_texture must be a non-negative integer")
+        if self.web_max_texture and self.glb_backend != "python":
+            raise ValueError("web_max_texture requires the Python GLB backend")
+
     def __post_init__(self) -> None:
+        self._validate_presentation()
         if self.engine not in {"CYCLES", "BLENDER_EEVEE"}:
             raise ValueError("unsupported render engine")
         if type(self.samples) is not int or self.samples < 1:

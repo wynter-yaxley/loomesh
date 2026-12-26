@@ -96,3 +96,29 @@ def test_sdist_to_wheel(installs):
         print("tested wheel SHA256", hashlib.sha256(wheel.read_bytes()).hexdigest())
     np.testing.assert_array_equal(outputs[0]["rgb"], outputs[1]["rgb"])
     np.testing.assert_allclose(outputs[0]["xyz"], outputs[1]["xyz"], rtol=0, atol=1e-5)
+
+    # Reuse the verified research stages in the sdist install with a missing Blender executable.
+    cli, wheel = installs[1]
+    folder = wheel.parent / "synthetic run"
+    previous = (folder / "processed/surface_flattened_colored.ply").read_bytes()
+    subprocess.run(
+        [
+            cli,
+            "--artifact-dir",
+            folder,
+            "--assets",
+            "--flatten",
+            "--glb-backend",
+            "python",
+            "--denoise-cloth",
+            "--deshadow",
+            "--blender",
+            "absent-blender",
+        ],
+        cwd=folder,
+        check=True,
+        timeout=300,
+    )
+    for asset in ("surface_web.glb", "surface_flattened_web.glb"):
+        assert (folder / "preview" / asset).read_bytes()[:4] == b"glTF"
+    assert (folder / "processed/surface_flattened_colored.ply").read_bytes() == previous
