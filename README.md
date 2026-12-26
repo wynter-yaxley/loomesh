@@ -85,6 +85,36 @@ artifact/
 | 6a | `step6_flatten_cloth.py` | Weighted biharmonic cloth flattening with stitch relief preservation |
 | 6b | `step6_pack_and_verify_flat_glb.py` | Export and verify flattened `.glb` / `.blend` in Blender |
 
+## Reproducible runs
+
+Use `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` for a research PLY without Blender.
+`--flatten` builds its required textures even without `--assets`. Set `--ply` and `--dng` for explicit sources.
+Use `--force` to recompute. A skipped stage requires verified upstream data and outputs.
+The last successful run is recorded in `.loomesh/current.json` inside the artifact. Keep the private snapshots out of Git.
+
+| Option | Default | Scope |
+|---|---|---|
+| `--lam2` | `1.0` | Positive finite TPS coefficient |
+| `--grid-spacing-mm` | `0.15` | PLY raster spacing in mm |
+| `--pre-sigma-mm` | `0.15` | Relief pre-filter sigma in mm |
+| `--rbf-smoothing` | `400.0` | RBF smoothing coefficient |
+| `--rbf-max-mm` | `3.0` | Local displacement limit in mm |
+| `--lam2-sweep` | `()` | Additional coefficients for comparison |
+| `--engine` | `CYCLES` | Step 4 renderer |
+| `--samples` | `24` | Step 4 samples per panel |
+| `--decimate-ratio` | `1.0` | Step 4 ratio in (0, 1] |
+
+```python
+from loomesh import PipelineConfig, plan, run
+
+task = plan("./artifact", targets=["flattened_ply"], config=PipelineConfig(lam2=4.0))
+report = run(task)
+```
+
+Input PLY must be binary little-endian with vertices first, floating XYZ and normals, optional
+uchar RGB, and optional indexed faces. Unknown scalar vertex properties are preserved.
+See [engineering](docs/engineering.md), [tests](docs/testing.md) and [roadmap](docs/roadmap.md).
+
 ## Roadmap
 
 - [ ] Generalize embroidery segmentation thresholds to dark and high-contrast fabrics.

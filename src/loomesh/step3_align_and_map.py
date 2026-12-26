@@ -16,6 +16,7 @@ except ImportError:
 def main() -> None:
     _parser = argparse.ArgumentParser(description="Step 3a: Coarse + ECC + flow alignment")
     _parser.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
+    _parser.add_argument("--coarse-only", action="store_true")
     _args = _parser.parse_args()
     AP = ArtifactPaths(_args.artifact_dir)
     AP.ensure_dirs()
@@ -503,7 +504,7 @@ def main() -> None:
     print(f">>> Auto-selected mode (pending visual review): {chosen_mode}", flush=True)
 
     np.savez_compressed(
-        os.path.join(WORK, "alignment_result.npz"),
+        AP.coarse_alignment if _args.coarse_only else AP.alignment_result,
         H_ply_to_dng=H_ply_to_dng,
         H_init=H_init,
         flow_dx=flow_dx,
@@ -564,7 +565,6 @@ def main() -> None:
     for y in range(0, H_p, 200):
         cv2.line(grid_vis, (0, y), (W_p, y), (180, 180, 255), 1)
         cv2.putText(grid_vis, str(y), (4, y + 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 200), 2)
-    cv2.imwrite(os.path.join(WORK, "align_grid_debug.png"), cv2.resize(grid_vis, (1026, 934)))
 
     p1 = ov_h[cy0:cy1, cx0:cx1]
     p2 = ov_f[cy0:cy1, cx0:cx1]
@@ -587,12 +587,9 @@ def main() -> None:
     cv2.putText(canvas, t1, (14, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
     cv2.putText(canvas, t2, (pw_vis + 24, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
     cv2.putText(canvas, t3, (pw_vis*2 + 34, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.imwrite(os.path.join(QA_DIR, "align_check.png"), canvas)
+    if not _args.coarse_only:
+        cv2.imwrite(os.path.join(QA_DIR, "align_check.png"), canvas)
 
-    np.save(os.path.join(WORK, "_tmp_warped_h.npy"), warped_srgb_homog)
-    np.save(os.path.join(WORK, "_tmp_warped_f.npy"), warped_srgb_flow)
-    np.save(os.path.join(WORK, "_tmp_ply_sub.npy"), ply_sub)
-    np.save(os.path.join(WORK, "_tmp_shade.npy"), shade_map)
     print(f"\nDone Step A-C + align_check.png in {time.time()-t_start:.2f}s", flush=True)
 
 

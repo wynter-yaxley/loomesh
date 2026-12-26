@@ -24,13 +24,17 @@ from scipy.ndimage import binary_closing, gaussian_filter
 from scipy.sparse.linalg import spsolve
 
 try:
-    from .geometry import flatten_normals, pixel_uv
+    from .geometry import compute_upright_rotation_2d, flatten_normals, pixel_uv
     from .io_ply import atomic_output, inspect_ply
+    from .contracts import PipelineConfig, add_flatten_options
+    from .warp import bilinear_sample_f32, map_ply_grid_to_dng
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from geometry import flatten_normals, pixel_uv
+    from geometry import compute_upright_rotation_2d, flatten_normals, pixel_uv
     from io_ply import atomic_output, inspect_ply
+    from contracts import PipelineConfig, add_flatten_options
+    from warp import bilinear_sample_f32, map_ply_grid_to_dng
     from paths import ArtifactPaths
 
 # Flattening parameters (tuned via sweep on 257x234 TPS grid)
@@ -38,8 +42,6 @@ TPS_STEP = 8
 EMB_THRESH = 0.08
 EMB_DILATE_PX = 10      # 1.50 mm margin around embroidery contours
 GAP_EMB_THRESH = 0.03   # pure white cloth bays inside petals
-TPS_LAM2_SWEEP = (1.0, 2.0, 8.0)
-TPS_LAM2_CHOSEN = 1.0   # cloth std=0.0194 mm, p99-p1=0.1074 mm, preserves full stitch relief
 TPS_LAM1 = 1e-4
 
 # GLB mesh / normal settings matching step5_build_glb_assets.py
@@ -53,66 +55,6 @@ def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> n
     out = np.zeros_like(arr, dtype=np.float32)
     np.divide(num, den, out=out, where=den > 1e-6)
     return out
-
-
-def bilinear_sample_f32(img2d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    h, w = img2d.shape
-    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
-    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
-    x0 = np.floor(xc).astype(np.int32)
-    y0 = np.floor(yc).astype(np.int32)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    wx = (xc - x0).astype(np.float32)
-    wy = (yc - y0).astype(np.float32)
-    v00 = img2d[y0, x0]
-    v01 = img2d[y0, x1]
-    v10 = img2d[y1, x0]
-    v11 = img2d[y1, x1]
-    return (v00 * (1.0 - wx) + v01 * wx) * (1.0 - wy) + (v10 * (1.0 - wx) + v11 * wx) * wy
-
-
-def map_ply_grid_to_dng(
-    col: np.ndarray,
-    row: np.ndarray,
-    flow_dx: np.ndarray,
-    flow_dy: np.ndarray,
-    H_ply_to_dng: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Exact same mapping as step5_build_glb_assets.py: (col,row) -> +(flow_dx,flow_dy) -> H_ply_to_dng."""
-    dxf = bilinear_sample_f32(flow_dx, col, row)
-    dyf = bilinear_sample_f32(flow_dy, col, row)
-    col_s = col.astype(np.float64) + dxf.astype(np.float64)
-    row_s = row.astype(np.float64) + dyf.astype(np.float64)
-    H = H_ply_to_dng
-    hx = H[0, 0] * col_s + H[0, 1] * row_s + H[0, 2]
-    hy = H[1, 0] * col_s + H[1, 1] * row_s + H[1, 2]
-    hw = H[2, 0] * col_s + H[2, 1] * row_s + H[2, 2]
-    return hx / hw, hy / hw
-
-
-def compute_upright_rotation_2d(H_ply_to_dng: np.ndarray, cx: float, cy: float) -> tuple[np.ndarray, float]:
-    eps = 1.0
-
-    def proj(x, y):
-        hx = H_ply_to_dng[0, 0] * x + H_ply_to_dng[0, 1] * y + H_ply_to_dng[0, 2]
-        hy = H_ply_to_dng[1, 0] * x + H_ply_to_dng[1, 1] * y + H_ply_to_dng[1, 2]
-        hw = H_ply_to_dng[2, 0] * x + H_ply_to_dng[2, 1] * y + H_ply_to_dng[2, 2]
-        return np.array([hx / hw, hy / hw], dtype=np.float64)
-
-    d_dng_du = (proj(cx + eps, cy) - proj(cx - eps, cy)) / (2.0 * eps)
-    d_dng_dv = (proj(cx, cy - eps) - proj(cx, cy + eps)) / (2.0 * eps)
-    M = np.array([
-        [d_dng_du[0], d_dng_dv[0]],
-        [-d_dng_du[1], -d_dng_dv[1]],
-    ], dtype=np.float64)
-    U, _, Vt = np.linalg.svd(M)
-    R = U @ Vt
-    if np.linalg.det(R) < 0:
-        U[:, -1] *= -1.0
-        R = U @ Vt
-    angle_deg = float(np.degrees(np.arctan2(R[1, 0], R[0, 0])))
-    return R, angle_deg
 
 
 def build_tps_operators(gh: int, gw: int):
@@ -176,11 +118,13 @@ def main() -> None:
     from matplotlib.colors import TwoSlopeNorm
     p = argparse.ArgumentParser(description="Step 6a: Flatten macro cloth wrinkles and build flat PBR assets")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
-    p.add_argument("--lam2", type=float, default=TPS_LAM2_CHOSEN, help="Chosen biharmonic TPS smoothness lam2")
+    p.add_argument("--ply", type=Path, help="Original scan used for naming")
+    p.add_argument("--ply-only", action="store_true", help="Skip mesh and texture construction")
+    add_flatten_options(p)
     args = p.parse_args()
-    lam2_chosen = float(args.lam2)
-
-    ap = ArtifactPaths(args.artifact_dir)
+    config = PipelineConfig(args.lam2, tuple(args.lam2_sweep))
+    lam2_chosen = config.lam2
+    ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
     ap.ensure_dirs()
     SRC_PLY = ap.colored_ply
     OUT_PLY = ap.flattened_colored_ply
@@ -191,12 +135,13 @@ def main() -> None:
     frame_npz = np.load(ap.ply_frame)
     frame = {k: frame_npz[k] for k in frame_npz.files}
     maps = np.load(ap.ply_maps)
-    al = np.load(ap.alignment_result, allow_pickle=True)
+    al = np.load(ap.alignment_result)
 
     origin = frame["origin"].astype(np.float64)
     basis = frame["basis"].astype(np.float64)
     ortho_err = float(np.max(np.abs(basis @ basis.T - np.eye(3))))
-    assert ortho_err < 1e-6, f"basis not orthonormal: {ortho_err}"
+    if not (ortho_err < 1e-06):
+        raise ValueError(f'basis not orthonormal: {ortho_err}')
 
     u_min = float(frame["u_min"])
     v_max = float(frame["v_max"])
@@ -206,7 +151,8 @@ def main() -> None:
     inner_mask = maps["inner_mask"].astype(bool)
     normal_hf = maps["normal_hf"].astype(np.float32)
     H_p, W_p = height_map.shape
-    assert H_p == int(frame["grid_h"]) and W_p == int(frame["grid_w"])
+    if not (H_p == int(frame['grid_h']) and W_p == int(frame['grid_w'])):
+        raise ValueError('Unexpected shape for input data')
 
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
     flow_dx = al["flow_dx"].astype(np.float32)
@@ -281,7 +227,7 @@ def main() -> None:
         main_motif_mask = emb_eval_mask
 
     print(f"[TPS] Solving on {gw}x{gh} grid (step={TPS_STEP}, {TPS_STEP*mm_per_px:.2f} mm/cell)...", flush=True)
-    for lam2 in TPS_LAM2_SWEEP:
+    for lam2 in config.candidates:
         ts = time.perf_counter()
         A = (W_diag + lam2 * B + TPS_LAM1 * G).tocsc()
         f_ds = spsolve(A, rhs, permc_spec="MMD_AT_PLUS_A").reshape(gh, gw).astype(np.float32)
@@ -315,10 +261,11 @@ def main() -> None:
             f"flower mean={rec['flower_mean_mm']:.4f}",
             flush=True,
         )
-        if abs(lam2 - lam2_chosen) < 1e-9:
+        if lam2 == lam2_chosen:
             f_full_chosen = f_full
 
-    assert f_full_chosen is not None
+    if f_full_chosen is None or not np.isfinite(f_full_chosen).all():
+        raise ValueError("Invalid fitted TPS surface")
     f_full = f_full_chosen
     height_flat = (height_map - f_full).astype(np.float32)
 
@@ -339,7 +286,8 @@ def main() -> None:
     f_test = 0.2 * u_test - 0.3 * v_test
     fu_t = float(np.median(np.gradient(f_test, axis=1) / mm_per_px))
     fv_t = float(np.median(-np.gradient(f_test, axis=0) / mm_per_px))
-    assert abs(fu_t - 0.2) < 1e-6 and abs(fv_t - (-0.3)) < 1e-6, f"Derivative sign error: {fu_t}, {fv_t}"
+    if not (abs(fu_t - 0.2) < 1e-06 and abs(fv_t - -0.3) < 1e-06):
+        raise ValueError(f'Derivative sign error: {fu_t}, {fv_t}')
 
     # 4. Stream full 9M-vertex colored PLY: flatten positions, inverse-transpose normals, aggregate N'_high
     t_ply = time.perf_counter()
@@ -437,6 +385,18 @@ def main() -> None:
     print(f"[PLY] Wrote {OUT_PLY} ({out_size:,} B == src EXACT!) in {time.perf_counter()-t_ply:.2f}s", flush=True)
 
     # Finalize aggregated high-res flattened normals N'_high
+    np.savez_compressed(
+        ap.flatten_surface,
+        f_full=f_full,
+        fu=fu,
+        fv=fv,
+        cloth_fit_mask=cloth_fit_mask,
+        emb_mask=emb_mask,
+    )
+
+    if args.ply_only:
+        return
+
     cnt_2d = cnt_n.reshape(H_p, W_p)
     raw_valid = cnt_2d > 0
     nu_map = np.zeros((H_p, W_p), dtype=np.float32)
@@ -690,20 +650,10 @@ def main() -> None:
         f"tangent (tx={corr_tx_du:+.4f}, ty={corr_ty_dv:+.4f}) | micro (tx={corr_micro_du:+.4f}, ty={corr_micro_dv:+.4f})",
         flush=True,
     )
-    assert corr_nh_s1_u > 0.15 and corr_nh_s1_v > 0.15, (
-        f"N'_high sign mismatch! s=1 u={corr_nh_s1_u}, v={corr_nh_s1_v}"
-    )
+    if not (corr_nh_s1_u > 0.15 and corr_nh_s1_v > 0.15):
+        raise ValueError(f"N'_high sign mismatch! s=1 u={corr_nh_s1_u}, v={corr_nh_s1_v}")
 
     # 7. Save flatten_surface.npz & assets_meta_flat.json
-    np.savez_compressed(
-        ap.flatten_surface,
-        f_full=f_full,
-        fu=fu,
-        fv=fv,
-        cloth_fit_mask=cloth_fit_mask,
-        emb_mask=emb_mask,
-    )
-
     cf = height_flat[cloth_fit_mask]
     cp = np.percentile(cf, [1, 50, 99])
     ef = height_flat[emb_eval_mask]

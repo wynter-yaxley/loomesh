@@ -1,0 +1,222 @@
+"""Process-boundary fault injection. The separate stage tests run production NumPy/SciPy."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from loomesh import ArtifactPaths, PipelineConfig, plan, run
+from loomesh import pipeline
+from loomesh.run_pipeline import from_args, parser
+from tools.quality import ROOT
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    root = tmp_path / "作品 with spaces"
+    raw = root / "raw"
+    raw.mkdir(parents=True)
+    (raw / "a.ply").write_bytes(b"default")
+    ply = tmp_path / "external scan.ply"
+    ply.write_bytes(b"scanA")
+    dng = raw / "source.dng"
+    dng.write_bytes(b"photo")
+    return dict(artifact_dir=root, ply=ply, dng=dng)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    calls = []
+
+    def execute(stage, cmd, work):
+        calls.append(stage.name)
+        for name in stage.outputs:
+            output = work.root / name
+            if output.suffix == ".json":
+                output.write_text(
+                    json.dumps({"glb_bytes": 5, "blend_bytes": 5, "verify_info": {"faces": 2}})
+                )
+            else:
+                output.write_bytes(b"asset")
+
+    monkeypatch.setattr(pipeline, "execute", execute)
+    return calls
+
+
+def test_override_propagates(inputs, fake):
+    task = plan(**inputs, targets=["assets", "render", "flatten"], blender=sys.executable)
+    for stage in task.stages:
+        args = pipeline.command(task, stage, task.paths)
+        if stage.name not in ("1", "3a"):
+            path = Path(args[args.index("--ply") + 1])
+            assert path == (task.paths.colored_ply if stage.name == "4" else inputs["ply"])
+        if stage.blender:
+            assert args.index("--python-exit-code") < args.index("--python")
+    run(task)
+    assert task.paths.flattened_glb.name == "external scan_flattened.glb"
+    assert task.paths.flattened_glb.read_bytes() == b"asset"
+    assert not ArtifactPaths(inputs["artifact_dir"]).glb.exists()
+
+
+def test_flatten_dependency_closure(inputs, fake):
+    task = plan(**inputs, targets=["flatten"], blender=sys.executable)
+    run(task)
+    assert fake == ["1", "2", "3a", "3b", "5a", "6a", "6b"]
+    assert task.paths.albedo_png.exists() and task.paths.roughness_png.exists()
+    assert not task.paths.glb.exists()
+    assert "--textures-only" in task.stages[4].flags
+    full = plan(**inputs, targets=["assets", "flatten"], blender=sys.executable)
+    assert [s.name for s in full.stages].count("5a") == 1
+
+
+def test_skip_rejects_stale_cache(inputs, fake):
+    task = plan(**inputs)
+    with pytest.raises(ValueError, match="stage 1"):
+        run(plan(**inputs, skip=["1"]))
+    run(task)
+    fake.clear()
+    run(plan(**inputs, skip=["1", "2", "3a", "3b"]))
+    assert not fake
+    inputs["ply"].write_bytes(b"scanB")
+    with pytest.raises(ValueError, match="stage 2"):
+        run(plan(**inputs, skip=["2"]))
+    run(task)
+    assert fake == ["2", "3a", "3b"]
+    fake.clear()
+    task.paths.alignment_result.write_bytes(b"stale")
+    with pytest.raises(ValueError, match="stage 3b"):
+        run(plan(**inputs, skip=["3b"]))
+    inputs["dng"].write_bytes(b"other")
+    run(task)
+    assert fake == ["1", "3a", "3b"]
+    fake.clear()
+    run(plan(**inputs, targets=["flattened_ply"]))
+    run(plan(**inputs, targets=["flattened_ply"], config=PipelineConfig(lam2=4)))
+    assert fake == ["6a", "6a"]
+
+
+def test_api_cli_step_parity(inputs, capsys):
+    flags = [
+        "--artifact-dir",
+        str(inputs["artifact_dir"]),
+        "--ply",
+        str(inputs["ply"]),
+        "--dng",
+        str(inputs["dng"]),
+        "--flatten-ply",
+        "--lam2",
+        "4",
+        "--dry-run",
+    ]
+    cli = from_args(parser().parse_args(flags))
+    api = plan(**inputs, targets=["flattened_ply"], config=PipelineConfig(lam2=4.0))
+    assert api.stages == cli.stages
+    run(api, dry_run=True)
+    commands = capsys.readouterr().out
+    assert "--ply-only" in commands and "--lam2 4.0" in commands
+    assert not api.paths.cache.exists() and not (api.paths.root / ".loomesh").exists()
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "src/loomesh/run_pipeline.py"), *flags],
+        capture_output=True,
+        check=True,
+    )
+    assert b"--ply-only" in proc.stdout
+
+
+def test_lam2_validation():
+    for value in [1, 4, 8]:
+        assert PipelineConfig(value).candidates == (value,)
+    assert PipelineConfig(4, (1, 4, 8)).candidates == (4, 1, 8)
+    for value in [-1, 0, float("nan"), float("inf")]:
+        with pytest.raises(ValueError, match="lam2"):
+            PipelineConfig(value)
+        with pytest.raises(ValueError, match="lam2"):
+            PipelineConfig(1, (value,))
+
+
+def test_blender_failure_propagates(inputs, monkeypatch, fake):
+    task = plan(**inputs, targets=["assets"], blender=sys.executable)
+    run(task)
+    current = task.paths.root / ".loomesh/current.json"
+    before = current.read_bytes()
+    mocked = pipeline.execute
+    real = execute_real
+
+    def broken(stage, cmd, work):
+        if not stage.blender:
+            mocked(stage, cmd, work)
+        else:
+            real(stage, cmd, work)
+
+    monkeypatch.setattr(pipeline, "execute", broken)
+    for code in [1, 0]:
+        monkeypatch.setattr(subprocess, "run", lambda cmd: SimpleNamespace(returncode=code))
+        with pytest.raises(RuntimeError, match="exit code" if code else "missing"):
+            run(plan(**inputs, targets=["assets"], blender=sys.executable, force=True))
+        assert current.read_bytes() == before
+        assert task.paths.glb.read_bytes() == b"asset"
+
+
+execute_real = pipeline.execute
+
+
+def test_clean_and_resumed_runs_agree(inputs, fake, monkeypatch):
+    task = plan(**inputs)
+    first = run(task)
+    second = run(task)
+    assert all(s["cached"] for s in second["stages"].values())
+    force = plan(**inputs, force=True)
+    with monkeypatch.context() as patch:
+        original = pipeline.execute
+
+        def interrupt(stage, cmd, work):
+            if stage.name == "3b":
+                raise RuntimeError("interrupt")
+            original(stage, cmd, work)
+
+        patch.setattr(pipeline, "execute", interrupt)
+        with pytest.raises(RuntimeError, match="interrupt"):
+            run(force)
+    for report in (run(task), run(force)):
+        assert {n: r["outputs"] for n, r in report["stages"].items()} == {
+            n: r["outputs"] for n, r in first["stages"].items()
+        }
+    proc = subprocess.run(
+        [sys.executable, "-O", "-m", "loomesh.cli", "--lam2", "nan", "--dry-run"],
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        capture_output=True,
+    )
+    assert proc.returncode == 2 and b"lam2" in proc.stderr
+
+
+def test_config_contract_parity(inputs, fake):
+    from dataclasses import asdict
+
+    defaults = asdict(PipelineConfig())
+    parsed = vars(parser().parse_args([]))
+    assert {k: parsed[k] for k in defaults} == defaults
+    for doc in ["README.md", "README.zh-CN.md"]:
+        text = (ROOT / doc).read_text(encoding="utf8")
+        for key, val in defaults.items():
+            assert f"| `--{key.replace('_', '-')}` | `{val}` |" in text
+    assert run(plan(**inputs))["config"] == defaults
+    with pytest.raises(TypeError):
+        PipelineConfig(unknown_setting=True)
+
+
+def test_algorithm_and_grid_invalidation(inputs, fake):
+    from dataclasses import replace
+
+    task = plan(**inputs)
+    run(task)
+    fake.clear()
+    modified = tuple(replace(s, revision=2) if s.name == "3a" else s for s in task.stages)
+    run(replace(task, stages=modified))
+    assert fake == ["3a", "3b"]
+    fake.clear()
+    run(plan(**inputs, config=PipelineConfig(grid_spacing_mm=0.2)))
+    assert fake == ["2", "3a", "3b"]

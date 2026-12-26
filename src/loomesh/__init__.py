@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from .contracts import PipelineConfig
 from .paths import ArtifactPaths
+from .pipeline import plan, run
 
 __version__ = "0.1.0a1"
-__all__ = ["__version__", "ArtifactPaths"]
+__all__ = ["__version__", "ArtifactPaths", "PipelineConfig", "plan", "run"]

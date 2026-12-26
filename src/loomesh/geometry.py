@@ -29,3 +29,38 @@ def flatten_normals(nu, nv, nw, fu, fv):
     length = np.sqrt(x * x + y * y + nw * nw)
     scale = np.where(length > 1e-12, length, 1.0)
     return x / scale, y / scale, nw / scale
+
+
+def compute_upright_rotation_2d(
+    H_ply_to_dng: np.ndarray, cx: float, cy: float
+) -> tuple[np.ndarray, float]:
+    """Compute exact 2D proper rotation R (det=+1) mapping local PLY (u, v) to upright DNG (right, up)."""
+    eps = 1.0
+
+    def proj(x, y):
+        hx = H_ply_to_dng[0, 0] * x + H_ply_to_dng[0, 1] * y + H_ply_to_dng[0, 2]
+        hy = H_ply_to_dng[1, 0] * x + H_ply_to_dng[1, 1] * y + H_ply_to_dng[1, 2]
+        hw = H_ply_to_dng[2, 0] * x + H_ply_to_dng[2, 1] * y + H_ply_to_dng[2, 2]
+        return np.array([hx / hw, hy / hw], dtype=np.float64)
+
+    # dcol=+1 -> +u; drow=-1 -> +v
+    d_dng_du = (proj(cx + eps, cy) - proj(cx - eps, cy)) / (2.0 * eps)
+    d_dng_dv = (proj(cx, cy - eps) - proj(cx, cy + eps)) / (2.0 * eps)
+
+    # Convert DNG (x right, y down) -> upright (X right, Y up = -y)
+    M = np.array(
+        [
+            [d_dng_du[0], d_dng_dv[0]],
+            [-d_dng_du[1], -d_dng_dv[1]],
+        ],
+        dtype=np.float64,
+    )
+
+    U, _, Vt = np.linalg.svd(M)
+    R = U @ Vt
+    if np.linalg.det(R) < 0:
+        U[:, -1] *= -1.0
+        R = U @ Vt
+
+    angle_deg = float(np.degrees(np.arctan2(R[1, 0], R[0, 0])))
+    return R, angle_deg
