@@ -1,6 +1,14 @@
 # 测试和科研验收
 
-[用例目录](test-catalog.json) 按里程碑登记。下文为目标矩阵，实施时在本页顶部列出已启用的命令。
+[用例目录](test-catalog.json) 按里程碑登记。生效范围见 `tools/quality.py`。当前 CI 覆盖 Linux 3.10、3.12 及 Windows 3.12。只上传匿名汇总。完整兼容矩阵与发布验证为后续目标。在仓库根目录的独立虚拟环境执行以下命令。
+
+```sh
+python -m pip install -e ".[dev]"
+python -m ruff check src tests tools
+python -m ruff format --check src tests tools
+python -m pytest -q --junitxml=reports/tests.xml --cov=loomesh --cov-branch
+python tools/quality.py report local local
+```
 
 <a id="03-ci"></a>
 
@@ -28,14 +36,7 @@ tools/ci/        # 汇总、对比、隐私检查，逻辑本身也有测试
   release.yml    # 候选包、证据汇总，无自动公开发布
 ```
 
-拟议本地入口，需等项目落地相应依赖、路径和 marker 后启用。
-
-```sh
-python -m ruff check src tests
-python -m ruff format --check src tests
-python -m pytest --strict-markers -m "policy or unit or integration or science" --junitxml=reports/tests.xml
-python -m build
-```
+单独运行某组用例时按目录选择，例如 `python -m pytest tests/unit`。完整对账使用全部已启用套件的报告。
 
 首轮对旧代码固定已知问题清单，只允许收紧，单独迁移格式，避免全仓格式变更淹没算法差异。默认 pytest 配置禁止私有和外部套件自动读数据，显式选取并提供环境后才执行。新用例必须声明所属套件。测试与包分离，使用 [pytest 推荐的 src 布局与导入方式](https://docs.pytest.org/en/stable/explanation/goodpractices.html)，安装验收必须离开源码目录。
 
