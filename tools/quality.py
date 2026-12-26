@@ -1,16 +1,19 @@
 """CI policy, independent of the package being tested."""
 
 import ast
+import hashlib
 import json
+import os
 import re
 import sys
 import zipfile
+from importlib.metadata import version
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2"}
-JOBS = {"linux-min", "linux-311", "windows", "linux"}
+ACTIVE = {"M0", "M1", "M2", "M2.5"}
+FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 LEVEL = {
     "contracts": 0,
     "paths": 0,
@@ -70,20 +73,90 @@ def check_jobs(results, expected, sha):
         raise ValueError("required job failed, skipped, empty or stale")
 
 
-def report(xml, job, sha):
-    cases = ET.parse(xml).findall(".//testcase")
-    catalog = json.loads((ROOT / "docs/test-catalog.json").read_text(encoding="utf8"))
-    required = {
-        c["test"]
-        for c in catalog["cases"]
-        if c["milestone"] in ACTIVE or c["id"] in {"DEBT-01", "DEBT-02", "SEC-01"}
-    }
-    actual = {c.attrib["name"].split("[")[0] for c in cases}
-    if required - actual or any(
-        c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")
+def matrix(extended):
+    jobs = {}
+    for system in ("linux", "windows"):
+        for py in ("3.10", "3.11", "3.12"):
+            for minimum in (True, False):
+                suffix = "" if py == "3.12" and not minimum else "-" + py.replace(".", "")
+                name = system + suffix + ("-min" if minimum else "")
+                if name == "linux-310-min":
+                    name = "linux-min"
+                if extended or name in {"linux-min", "linux-311", "linux", "windows"}:
+                    jobs[name] = {
+                        "name": name,
+                        "os": "ubuntu-latest" if system == "linux" else "windows-latest",
+                        "python": py,
+                        "minimum": minimum,
+                    }
+    return jobs
+
+
+def fingerprint(values):
+    return hashlib.sha256(json.dumps(sorted(values)).encode()).hexdigest()
+
+
+def required_cases():
+    cases = json.loads((ROOT / "docs/test-catalog.json").read_bytes())["cases"]
+    active = [(c["id"], c["test"]) for c in cases if c["milestone"] in ACTIVE]
+    if (
+        len(dict(active)) != len(active)
+        or len(set(dict(active).values())) != len(active)
+        or len(active) < 33
     ):
-        raise ValueError(f"missing {sorted(required - actual)} or non-passing cases")
-    return {"job": job, "sha": sha, "result": "success", "tests": len(cases)}
+        raise ValueError("missing or duplicate active catalog entry")
+    return active
+
+
+def test_evidence(xml, required):
+    cases = ET.parse(xml).findall(".//testcase")
+    identities = [(c.attrib["classname"], c.attrib["name"]) for c in cases]
+    if not identities or len(identities) != len(set(identities)):
+        raise ValueError("empty or duplicated test evidence")
+    actual = {name.split("[")[0] for _, name in identities}
+    missing = {name for _, name in required} - actual
+    if missing or any(c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")):
+        raise ValueError(f"missing {sorted(missing)} or non-passing cases")
+    return len(identities), fingerprint(identities)
+
+
+def report(xml, job, sha):
+    required = required_cases()
+    count, suite = test_evidence(xml, required)
+    minimum = os.environ.get("LOOMESH_MINIMUM") == "true"
+    if minimum:
+        pins = (ROOT / "ci/minimum.txt").read_text(encoding="utf8")
+        for library, expected in re.findall(r"^([\w-]+)==([\d.]+)$", pins, re.M):
+            if version(library) != expected:
+                raise ValueError(f"unexpected minimum version: {library}")
+    return {
+        "job": job,
+        "sha": sha,
+        "result": "success",
+        "tests": count,
+        "suite": suite,
+        "catalog": fingerprint(required),
+        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        "platform": sys.platform,
+        "minimum": minimum,
+    }
+
+
+def verify(results, jobs, sha):
+    check_jobs(results, set(jobs), sha)
+    expected = required_cases()
+    if len({(r["tests"], r["suite"]) for r in results}) != 1:
+        raise ValueError("test suites disagree")
+    for row in results:
+        job = jobs[row["job"]]
+        if (
+            row["catalog"] != fingerprint(expected)
+            or row["tests"] < len(expected)
+            or row["python"] != job["python"]
+            or row["minimum"] is not job["minimum"]
+            or row["platform"] != ("linux" if job["os"] == "ubuntu-latest" else "win32")
+        ):
+            raise ValueError(f"wrong evidence for {job['name']}")
 
 
 def check_public(path):
@@ -108,23 +181,43 @@ def check_public(path):
                 scan(archive.read(name))
     elif path.suffix == ".json":
         scan(path.read_bytes())
-        if set(json.loads(path.read_bytes())) != {"job", "sha", "result", "tests"}:
+        if set(json.loads(path.read_bytes())) != FIELDS:
             raise ValueError("unexpected public fields")
     else:
         raise ValueError("only CI summaries and validated wheels may be shared")
 
 
+def summarize(job, sha):
+    from coverage_gate import measure
+
+    stats = measure(os.environ.get("BASE_SHA") if job == "linux" else None)
+    summary = report("reports/tests.xml", job, sha)
+    record = f"{job}: {summary['tests']} tests, coverage {stats}"
+    print(record)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as stream:
+            print(record, file=stream)
+    target = Path("reports") / f"{job}.json"
+    target.write_text(json.dumps(summary), encoding="utf8")
+    check_public(target)
+
+
 if __name__ == "__main__":
-    mode, sha, *args = sys.argv[1:]
-    if mode == "report":
-        (job,) = args
-        summary = report("reports/tests.xml", job, sha)
-        target = Path("reports") / f"{job}.json"
-        target.write_text(json.dumps(summary), encoding="utf8")
-        check_public(target)
+    mode, *args = sys.argv[1:]
+    jobs = matrix(os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"))
+    if mode == "matrix":
+        print(json.dumps({"include": list(jobs.values())}, separators=(",", ":")))
+    elif mode == "report":
+        sha, job = args
+        summarize(job, sha)
     elif mode == "gate":
-        if args != ["success"] * 4:
+        sha, *statuses = args
+        if statuses != ["success"] * 6:
             raise SystemExit("required upstream job did not succeed")
-        check_jobs([json.loads(p.read_bytes()) for p in Path("results").glob("*.json")], JOBS, sha)
+        files = list(Path("results").rglob("*.json"))
+        for f in files:
+            check_public(f)
+        verify([json.loads(p.read_bytes()) for p in files], jobs, sha)
+        print(f"Verified all {len(jobs)} environments at {sha}")
     else:
         raise SystemExit("unknown mode")

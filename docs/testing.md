@@ -1,6 +1,8 @@
 # 测试和科研验收
 
-[用例目录](test-catalog.json) 按里程碑登记。生效范围见 `tools/quality.py`。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。只上传匿名测试汇总和 CodeQL 扫描信息。在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
+[用例目录](test-catalog.json) 共 55 项，[CI 规则](../tools/quality.py) 启用其中 33 项。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
+
+在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
 
 ```sh
 python -m pip install -e ".[dev]"
@@ -13,6 +15,10 @@ python tools/quality.py report local local
 ```
 
 拆分或缩小超限项后用 `python tools/debt.py --write` 收紧，再对照改动前的可信提交执行 `--base`。新增超限不会自动入账。基线见 `tools/debt.json`。C901 由此命令独立执行。SLOC 逐行统计含代码标记的行，不含文档字符串、纯注释和空行。控制嵌套按 AST 计，含 elif 对应的嵌套 if。类型范围包括所有共享核心模块，依赖 Blender 的脚本继续接受 Ruff、层级与规模检查。GPU 枚举时两个渲染适配器必须分别尝试每个后端，因此仅在对应异常分支说明 PERF203 例外。
+
+共享核心的新增可执行行覆盖率要求至少 90%，新核心模块的分支覆盖率至少 85%。具体统计方法见[覆盖率检查](../tools/coverage_gate.py)。CI 在两个独立环境中分别安装直接构建的 wheel 和经 sdist 重建的 wheel。设置 `LOOMESH_WHEEL_DEPS=1` 可在本地复跑完整依赖安装。
+
+**依赖审计。** [审计脚本](../tools/audit.py) 对 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) 保留限时告警。仅在它是唯一发现、扫描器未报告可用修复且 LooMesh 与已安装的 Matplotlib 源码均未发现 ImageMath 引用时放行。该判定于 UTC 2027-01-15 失效。依赖本身仍受影响。
 
 <a id="03-ci"></a>
 
@@ -68,6 +74,8 @@ Python 3.10–3.12 来自现有分类器。初轮先验证干净环境能否装�
 6. **真正安装。** 按 [PyPA 构建指南](https://packaging.python.org/en/latest/tutorials/packaging-projects/)生成分发包。分别在全新环境安装直接构建的 wheel 与从 sdist 重建的 wheel，切换至非源码目录，检查导入来源、版本、依赖、CLI、单步入口与小型完整任务。使用一份含空格和非 ASCII 字符的工作目录。
 
 **分层启用。** M0 开始校验最小集合。M1–M3 将新完成的公开正确性用例加入每次推送。M4 起所有已承诺导出和真实数据支持都要有对应候选证据。缺新设备留出数据时，只能报告已验证的设备和作品。未证实的泛化结论不得进入发布说明。
+
+
 
 ## 04　科研精度、可复现性与导出验收
 

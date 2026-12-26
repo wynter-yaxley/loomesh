@@ -113,12 +113,6 @@ report = run(task)
 支持小端二进制 PLY，首元素为顶点，要求浮点坐标与法线。可选 uchar RGB 与索引面，保留未知标量顶点属性。
 参见[工程规范](docs/engineering.md)和[测试与科研验收](docs/testing.md)。
 
-## 后续路线图（Roadmap）
-
-- [ ] 进一步泛化刺绣前景分割策略，适配深色底布与高复杂纹理织物。
-- [ ] 增加纯 Python `.glb` 导出后端，解除对 Blender 的导出依赖。
-- [ ] 通过可选扩展 `[ai]`（`pip install -e ".[ai]"`）引入基于 Transformer 的针法识别标注与照片本征去影模块。
-
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。

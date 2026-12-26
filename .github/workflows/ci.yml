@@ -17,10 +17,10 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: python -m pip install ruff==0.14.10 numpy
@@ -36,7 +36,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: github/codeql-action/init@v4
         with:
           languages: python
@@ -49,8 +49,8 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Resolve base package in an isolated environment
@@ -61,28 +61,52 @@ jobs:
           test -s "$RUNNER_TEMP/resolved.txt"
       - name: Audit all resolved runtime dependencies
         run: |
-          python -m pip install pip-audit
-          python -m pip_audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/resolved.txt"
+          "$RUNNER_TEMP/base/bin/python" -m pip install pip-audit
+          "$RUNNER_TEMP/base/bin/python" tools/audit.py "$RUNNER_TEMP/resolved.txt"
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: select
+        run: echo "matrix=$(python3 tools/quality.py matrix)" >> "$GITHUB_OUTPUT"
+
+  resources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - name: Measure isolated synthetic work outside coverage
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          EXTENDED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          args=()
+          if [[ "$EXTENDED" == "true" ]]; then args+=(--extended); fi
+          python tools/benchmark.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   tests:
+    needs: plan
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {name: linux-min, os: ubuntu-latest, python: "3.10", minimum: true}
-          - {name: linux-311, os: ubuntu-latest, python: "3.11"}
-          - {name: windows, os: windows-latest, python: "3.12"}
-          - {name: linux, os: ubuntu-latest, python: "3.12"}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      LOOMESH_WHEEL_DEPS: "1"
+      LOOMESH_MINIMUM: ${{ toJSON(matrix.minimum) }}
       OPENBLAS_NUM_THREADS: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -97,7 +121,7 @@ jobs:
       - run: python -m pip check
       - run: python -m pytest -q --junitxml=reports/tests.xml --cov --cov-branch --cov-report=term --cov-report=json:reports/coverage.json
       - run: python tools/quality.py report ${{ github.sha }} ${{ matrix.name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: summary-${{ matrix.name }}
           path: reports/${{ matrix.name }}.json
@@ -105,13 +129,13 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [lint, security, audit, tests]
+    needs: [plan, lint, security, audit, resources, tests]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           pattern: summary-*
           path: results
-          merge-multiple: true
-      - run: python3 tools/quality.py gate ${{ github.sha }} ${{ needs.lint.result }} ${{ needs.security.result }} ${{ needs.audit.result }} ${{ needs.tests.result }}
+          merge-multiple: false
+      - run: python3 tools/quality.py gate ${{ github.sha }} ${{ needs.plan.result }} ${{ needs.lint.result }} ${{ needs.security.result }} ${{ needs.audit.result }} ${{ needs.resources.result }} ${{ needs.tests.result }}

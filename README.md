@@ -115,12 +115,6 @@ Input PLY must be binary little-endian with vertices first, floating XYZ and nor
 uchar RGB, and optional indexed faces. Unknown scalar vertex properties are preserved.
 See the [engineering guide](docs/engineering.md) and [testing and validation guide](docs/testing.md).
 
-## Roadmap
-
-- [ ] Generalize embroidery segmentation thresholds to dark and high-contrast fabrics.
-- [ ] Add pure-Python `.glb` export backend to remove Blender as a hard export dependency.
-- [ ] Optional `[ai]` extra (`pip install -e ".[ai]"`) for Transformer-based stitch classification and intrinsic de-shadowing.
-
 ## License
 
 Released under the [MIT License](LICENSE).

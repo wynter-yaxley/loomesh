@@ -54,6 +54,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+xfail_strict = true
 addopts = "--strict-markers --import-mode=importlib"
 
 [tool.ruff]
