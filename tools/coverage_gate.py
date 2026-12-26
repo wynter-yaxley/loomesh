@@ -6,7 +6,13 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGES = ("step2_ply_features.py", "step5_build_glb_assets.py", "step6_flatten_cloth.py")
+STAGES = (
+    "step2_ply_features.py",
+    "step3_align_and_map.py",
+    "step3_finalize_and_map.py",
+    "step5_build_glb_assets.py",
+    "step6_flatten_cloth.py",
+)
 
 
 def diff_lines(diff):

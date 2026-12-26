@@ -20,6 +20,14 @@ def test_coverage_gate():
     changes[path].add(11)
     with pytest.raises(ValueError, match="90%"):
         checked_hits(files, changes, set())
-    data = {"src/loomesh/" + n: {"summary": {"covered_lines": 5, "num_statements": 100}} for n in STAGES}
-    with pytest.raises(ValueError, match="subprocess"):
-        stage_coverage(data)
+    assert {"step3_align_and_map.py", "step3_finalize_and_map.py"} <= set(STAGES)
+    data = {
+        "src/loomesh/" + n: {"summary": {"covered_lines": 25, "num_statements": 100}} for n in STAGES
+    }
+    stage_coverage(data)
+    for path, evidence in data.items():
+        evidence["summary"]["covered_lines"] = 24
+        with pytest.raises(ValueError, match="subprocess") as error:
+            stage_coverage(data)
+        assert path.split("/")[-1] in str(error.value)
+        evidence["summary"]["covered_lines"] = 25
