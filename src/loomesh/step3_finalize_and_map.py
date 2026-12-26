@@ -7,19 +7,23 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy.interpolate import RBFInterpolator
 
 try:
     from .io_ply import write_colors
     from .options import PipelineConfig, add_rbf_options
     from .paths import ArtifactPaths
+    from .registration import check_homography, fit_residual, jacobian
     from .warp import sample_photo
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from io_ply import write_colors
     from options import PipelineConfig, add_rbf_options
     from paths import ArtifactPaths
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from warp import sample_photo
+
+    from loomesh.registration import check_homography, fit_residual, jacobian
 
 
 def main() -> None:
@@ -67,6 +71,8 @@ def main() -> None:
         inner_mask.astype(np.uint8),
         cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)),
     ).astype(bool)
+    if not inner_clean.any() or not (dng_feat > 0.1).any():
+        raise ValueError("no registration support")
     vals_in = normal_hf[inner_clean]
     p50 = float(np.percentile(vals_in, 50))
     p995 = float(np.percentile(vals_in, 99.5))
@@ -103,6 +109,8 @@ def main() -> None:
     w_m55_h = warp_h(dng_mix55, 0.0)
 
     def ncc(a, b, mask):
+        if not mask.any():
+            return 0.0
         va = a[mask].astype(np.float64)
         vb = b[mask].astype(np.float64)
         va -= va.mean()
@@ -113,6 +121,18 @@ def main() -> None:
     # ---------------------------------------------------------------------------
     # 2. Sparse robust patch-NCC with neighbor outlier rejection -> smooth TPS RBF
     # ---------------------------------------------------------------------------
+    coarse = json.loads(str(al["metrics_json"]))
+    scores = al["coarse_top3_ncc"]
+    gap = float(scores[0] - scores[1]) if len(scores) >= 2 else 0.0
+    relief = np.where(inner_clean, height_hp, 0).clip(0)
+    score = max(
+        ncc(ply_sub, w_m55_h, inner_clean),
+        ncc(ply_sub, w_e_h, inner_clean),
+        ncc(relief, w_s_h, inner_clean),
+    )
+    quality = check_homography(
+        H_ply_to_dng, normal_hf.shape, dng_feat.shape, score, coarse.get("gap", gap)
+    )
     patch_half = 90
     search_r = 22
     step = 90
@@ -120,7 +140,7 @@ def main() -> None:
     p_match = cv2.GaussianBlur(ply_sub, (0, 0), 1.0)
     d_match = cv2.GaussianBlur(w_m37_h, (0, 0), 1.0)
 
-    pts_raw, shifts_raw, scores_raw = [], [], []
+    pts_raw, shifts_raw = [], []
     for cy in range(search_r + patch_half, H_p - search_r - patch_half, step):
         for cx in range(search_r + patch_half, W_p - search_r - patch_half, step):
             tmpl = p_match[cy - patch_half : cy + patch_half, cx - patch_half : cx + patch_half]
@@ -153,68 +173,18 @@ def main() -> None:
                 continue
             pts_raw.append([float(cx), float(cy)])
             shifts_raw.append([float(dx), float(dy)])
-            scores_raw.append(float(ncc_best))
 
-    pts_raw = np.array(pts_raw, dtype=np.float64)
-    shifts_raw = np.array(shifts_raw, dtype=np.float64)
-    scores_raw = np.array(scores_raw, dtype=np.float64)
-
-    # Reject isolated local outliers (keep patches within 8 px of median of their 6 nearest neighbors)
-    keep = np.ones(len(pts_raw), dtype=bool)
-    for i in range(len(pts_raw)):
-        dists = np.linalg.norm(pts_raw - pts_raw[i], axis=1)
-        nn = np.argsort(dists)[1 : min(7, len(pts_raw))]
-        med_shift = np.median(shifts_raw[nn], axis=0)
-        if np.linalg.norm(shifts_raw[i] - med_shift) > 8.0:
-            keep[i] = False
-
-    pts = pts_raw[keep]
-    shifts = shifts_raw[keep]
-    mags_kept = np.hypot(shifts[:, 0], shifts[:, 1])
-    print(
-        f"[Patch-NCC] raw={len(pts_raw)}, kept_after_outlier_filter={len(pts)} (dropped {(~keep).sum()})",
-        flush=True,
-    )
-    print(
-        f"  kept shift px: mean={mags_kept.mean():.2f}, median={np.median(mags_kept):.2f}, p90={np.percentile(mags_kept, 90):.2f}, max={mags_kept.max():.2f}",
-        flush=True,
-    )
-
-    # Fit smooth thin-plate-spline RBF with gentle smoothing & smooth radial decay outside embroidery
-    s_q = 0.25
-    qw, qh = round(W_p * s_q), round(H_p * s_q)
-    qx, qy = np.meshgrid(np.linspace(0, W_p - 1, qw), np.linspace(0, H_p - 1, qh))
-    qpts = np.column_stack([qx.ravel(), qy.ravel()])
-
-    rbf = RBFInterpolator(
-        pts, shifts, kernel="thin_plate_spline", smoothing=config.rbf_smoothing, degree=1
-    )
-    uv = rbf(qpts).reshape(qh, qw, 2).astype(np.float32)
-
-    dist_mask = np.zeros((qh, qw), dtype=np.uint8)
-    for px, py in pts:
-        cv2.circle(dist_mask, (round(px * s_q), round(py * s_q)), 1, 1, -1)
-    dist_map = cv2.distanceTransform(1 - dist_mask, cv2.DIST_L2, 5) / s_q
-    env = np.exp(-0.5 * (np.maximum(0.0, dist_map - 100.0) / 240.0) ** 2).astype(np.float32)
-
-    flow_dx = cv2.resize(uv[..., 0] * env, (W_p, H_p), interpolation=cv2.INTER_LINEAR).astype(np.float32)
-    flow_dy = cv2.resize(uv[..., 1] * env, (W_p, H_p), interpolation=cv2.INTER_LINEAR).astype(np.float32)
-
-    # Limit physical displacement at the actual scan grid spacing
-    mag = np.hypot(flow_dx, flow_dy)
     spacing = float(frame["mm_per_px"])
-    max_cap = config.rbf_max_mm / spacing
-    scale_cap = np.where(mag > max_cap, max_cap / np.maximum(mag, 1e-6), 1.0).astype(np.float32)
-    flow_dx *= scale_cap
-    flow_dy *= scale_cap
+    flow_dx, flow_dy, decision = fit_residual(
+        np.asarray(pts_raw),
+        np.asarray(shifts_raw),
+        normal_hf.shape,
+        config.rbf_smoothing,
+        config.rbf_max_mm / spacing,
+        trusted=bool(quality),
+    )
+    jac = jacobian(flow_dx, flow_dy)
     mag = np.hypot(flow_dx, flow_dy)
-
-    ddx_dx = np.gradient(flow_dx, axis=1)
-    ddx_dy = np.gradient(flow_dx, axis=0)
-    ddy_dx = np.gradient(flow_dy, axis=1)
-    ddy_dy = np.gradient(flow_dy, axis=0)
-    jac = (1.0 + ddx_dx) * (1.0 + ddy_dy) - ddx_dy * ddy_dx
-
     grid_x, grid_y = np.meshgrid(np.arange(W_p, dtype=np.float32), np.arange(H_p, dtype=np.float32))
     map_x = grid_x + flow_dx
     map_y = grid_y + flow_dy
@@ -254,14 +224,14 @@ def main() -> None:
         "flow_mag_max": float(mag.max()),
         "flow_jac_min": float(jac.min()),
         "flow_jac_max": float(jac.max()),
-        "n_patches_raw": len(pts_raw),
-        "n_patches_kept": len(pts),
+        **quality,
+        **decision,
     }
     print("\n[Final Metrics: Pure Homography vs Homography + Smooth RBF (outlier-filtered)]", flush=True)
     for k, v in metrics.items():
         print(f"  {k:22s}: {v:.5f}" if isinstance(v, float) else f"  {k:22s}: {v}", flush=True)
 
-    chosen_mode = "homog_plus_rbf"
+    chosen_mode = decision["mode"]
     print(f">>> FINAL CHOSEN MODE: {chosen_mode}", flush=True)
 
     def auto_regions_from_dng_feat(dng_feat_arr, H_ply2dng, wp, hp):
@@ -383,7 +353,7 @@ def main() -> None:
     )
     cv2.putText(
         canvas,
-        f"2. Homog+SmoothRBF | mix37={metrics['rbf_inner_mix37']:.4f} edge={metrics['rbf_inner_edge']:.4f} p95={metrics['flow_mag_p95_emb']:.1f}px",
+        f"2. {chosen_mode} | mix37={metrics['rbf_inner_mix37']:.4f} edge={metrics['rbf_inner_edge']:.4f} p95={metrics['flow_mag_p95_emb']:.1f}px",
         (pw_vis + 24, 42),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.66,
@@ -393,7 +363,7 @@ def main() -> None:
     )
     cv2.putText(
         canvas,
-        f"3. Color x PLY Relief (homog_plus_rbf | jac>={metrics['flow_jac_min']:.2f})",
+        f"3. Color x PLY Relief ({chosen_mode} | jac>={metrics['flow_jac_min']:.2f})",
         (pw_vis * 2 + 34, 42),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.66,
@@ -411,7 +381,7 @@ def main() -> None:
     sheet = np.full((sheet_h, sheet_w, 3), 24, dtype=np.uint8)
     cv2.putText(
         sheet,
-        "Left: Pure Homography + normal_hf red  |  Mid: Homog+SmoothRBF + normal_hf red  |  Right: Final Color x Relief (homog_plus_rbf)",
+        f"Left: Homography  |  Mid: {chosen_mode} + normal_hf red  |  Right: Final Color x Relief",
         (18, 36),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.72,

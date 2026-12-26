@@ -10,9 +10,44 @@ import numpy as np
 
 try:
     from .paths import ArtifactPaths
+    from .registration import check_homography, register_motifs
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from paths import ArtifactPaths
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from loomesh.registration import check_homography, register_motifs
+
+
+def _save_compact(ap, coarse, shape, H, initial, quality):
+    zeros = np.zeros(shape, "f4")
+    score = quality["correlation"]
+    np.savez_compressed(
+        ap.coarse_alignment if coarse else ap.alignment_result,
+        H_ply_to_dng=H,
+        H_init=initial,
+        flow_dx=zeros,
+        flow_dy=zeros,
+        chosen_mode="homog",
+        coarse_best_combo="positive_relief",
+        coarse_flip=quality["handedness"] < 0,
+        coarse_angle_deg=np.degrees(np.arctan2(initial[1, 0], initial[0, 0])),
+        coarse_scale=np.sqrt(abs(np.linalg.det(initial))),
+        coarse_top3_ncc=[score, score - quality["gap"]],
+        metrics_json=json.dumps(quality),
+    )
+
+
+def _choose_coarse(candidates, coarse_search_dng_in_ply):
+    best_combo = None
+    for lbl, df, pf in candidates:
+        dist, gap, crop_info = coarse_search_dng_in_ply(df, pf, lbl, p_s=0.18)
+        if dist and (best_combo is None or dist[0][0] > best_combo[1][0][0]):
+            best_combo = (lbl, dist, df, pf, crop_info, gap)
+
+    if best_combo is None:
+        raise ValueError("no valid coarse alignment")
+    return best_combo
 
 
 def main() -> None:
@@ -47,14 +82,15 @@ def main() -> None:
     kernel_erode = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
     inner_clean = cv2.erode(inner_u8, kernel_erode).astype(bool)
 
+    if not inner_clean.any() or not (dng_feat > 0.1).any():
+        raise ValueError("no registration support")
+    if max(H_p, W_p) <= 768:
+        H, initial, quality = register_motifs(np.where(inner_clean, height_hp, 0), dng_feat)
+        _save_compact(AP, _args.coarse_only, inner_clean.shape, H, initial, quality)
+        return
     vals_in = normal_hf[inner_clean]
     p50 = float(np.percentile(vals_in, 50))
-    p90 = float(np.percentile(vals_in, 90))
     p995 = float(np.percentile(vals_in, 99.5))
-    print(
-        f"[PLY normal_hf] inside clean mask: p50={p50:.4f}, p90={p90:.4f}, p99.5={p995:.4f}", flush=True
-    )
-
     ply_raw = np.where(inner_clean, normal_hf, 0.0).astype(np.float32)
     ply_sub = np.clip((ply_raw - p50) / max(p995 - p50, 1e-6), 0.0, 1.0).astype(np.float32)
     ply_sub[~inner_clean] = 0.0
@@ -87,15 +123,6 @@ def main() -> None:
         return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
 
     db = robust_bbox(dng_feat, blur_sigma=6.0, thr_rel=0.12, min_area=2000)
-    pb = robust_bbox(ply_sub, blur_sigma=8.0, thr_rel=0.18, min_area=2000)
-    d_w, d_h = db[2] - db[0], db[3] - db[1]
-    p_w, p_h = pb[2] - pb[0], pb[3] - pb[1]
-    d_diag = float(np.hypot(d_w, d_h))
-    p_diag = float(np.hypot(p_w, p_h))
-    s_est = d_diag / max(p_diag, 1.0)
-    print(f"[BBox] DNG={db} ({d_w}x{d_h}, diag={d_diag:.1f})", flush=True)
-    print(f"[BBox] PLY={pb} ({p_w}x{p_h}, diag={p_diag:.1f})", flush=True)
-    print(f"[Scale est] dng_px/ply_px = {s_est:.4f}", flush=True)
 
     # ---------------------------------------------------------------------------
     # 3. Step A: Global automatic coarse registration (no hardcoded angle!)
@@ -222,15 +249,10 @@ def main() -> None:
         ("dng_edge vs ply_nhf_hhp", dng_edge, ply_coarse),
     ]
 
-    best_combo = None
-    for lbl, df, pf in candidates:
-        dist, gap, crop_info = coarse_search_dng_in_ply(df, pf, lbl, p_s=0.18)
-        if dist and (best_combo is None or dist[0][0] > best_combo[1][0][0]):
-            best_combo = (lbl, dist, df, pf, crop_info, gap)
-
-    best_lbl, best_dist, best_df, best_pf, crop_info, best_gap = best_combo
+    best_lbl, best_dist, best_df, best_pf, crop_info, best_gap = _choose_coarse(
+        candidates, coarse_search_dng_in_ply
+    )
     top = best_dist[0]
-    print(f"\n>>> Best coarse combo: {best_lbl} | ncc={top[0]:.4f} gap={best_gap:.4f}", flush=True)
 
     def refine_coarse(dng_f, ply_f, top_cand, crop_info, p_s=0.30):
         ts = time.time()
@@ -450,21 +472,10 @@ def main() -> None:
 
     cands_H = [("H_a(mix55)", H_a, ev_a), ("H_b(mix37)", H_b, ev_b), ("H_c(solid)", H_c, ev_c)]
     cands_H.sort(key=lambda x: x[2]["n_emb_mix"] + x[2]["n_emb_edge"], reverse=True)
-    chosen_H_name, H_ply_to_dng, ev_H = cands_H[0]
-    print(f">>> Chosen Homography: {chosen_H_name}", flush=True)
+    _chosen_H_name, H_ply_to_dng, ev_H = cands_H[0]
 
-    corners = np.array(
-        [[0, 0, 1], [W_p - 1, 0, 1], [W_p - 1, H_p - 1, 1], [0, H_p - 1, 1]], dtype=np.float64
-    ).T
-    c0 = H_init @ corners
-    c0 = (c0[:2] / c0[2]).T
-    c1 = H_ply_to_dng @ corners
-    c1 = (c1[:2] / c1[2]).T
-    print("[H matrix]\n", np.round(H_ply_to_dng, 6), flush=True)
-    print(
-        "[Corner delta H_init->H_homog px]:",
-        np.round(np.linalg.norm(c1 - c0, axis=1), 2).tolist(),
-        flush=True,
+    quality = check_homography(
+        H_ply_to_dng, normal_hf.shape, dng_feat.shape, max(ev_H["n_mix"], ev_H["n_edge"]), best_gap
     )
 
     # ---------------------------------------------------------------------------
@@ -595,22 +606,15 @@ def main() -> None:
     for k, v in metrics.items():
         print(f"  {k:22s}: {v:.5f}", flush=True)
 
-    chosen_mode = (
-        "homog_plus_flow"
-        if (
-            metrics["flow_inner_mix"] > metrics["homog_inner_mix"] + 0.005
-            and metrics["flow_jac_min"] > 0.6
-        )
-        else "homog"
-    )
-    print(f">>> Auto-selected mode (pending visual review): {chosen_mode}", flush=True)
-
+    # Farneback remains diagnostic. Only stage 3b can authorize a residual field.
+    chosen_mode = "homog"
+    metrics.update(quality)
     np.savez_compressed(
         AP.coarse_alignment if _args.coarse_only else AP.alignment_result,
         H_ply_to_dng=H_ply_to_dng,
         H_init=H_init,
-        flow_dx=flow_dx,
-        flow_dy=flow_dy,
+        flow_dx=np.zeros_like(flow_dx),
+        flow_dy=np.zeros_like(flow_dy),
         chosen_mode=np.array(chosen_mode),
         coarse_best_combo=np.array(best_lbl),
         coarse_flip=np.array(fine_c[1]),
@@ -646,7 +650,7 @@ def main() -> None:
         return shade
 
     shade_map = make_relief_shading(height_hp, normal_hf, inner_clean)
-    final_bgr_preview = warped_srgb_flow if chosen_mode == "homog_plus_flow" else warped_srgb_homog
+    final_bgr_preview = warped_srgb_homog
     fused = np.clip(final_bgr_preview.astype(np.float32) * shade_map[..., None], 0, 255).astype(np.uint8)
 
     ov_h = make_overlay_red(warped_srgb_homog, ply_sub, thr=0.14)
