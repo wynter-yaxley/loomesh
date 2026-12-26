@@ -105,8 +105,18 @@ def test_deformation_must_improve():
         check_homography(np.eye(3), (201, 201), (10, 10), 0.9, 0.3)
     y, x = np.mgrid[-64:65, -64:65]
     symmetric = np.exp(-((np.abs(x) - 27) ** 2 + y**2) / 80)
+    symmetric += 0.03 * np.exp(-((x - 35) ** 2 + (y - 4) ** 2) / 50)
     with pytest.raises(ValueError, match="ambiguous"):
         register_motifs(symmetric, symmetric)
     for bad in (np.zeros_like(x), -symmetric, (x == 0).astype(float)):
         with pytest.raises(ValueError):
             register_motifs(bad, symmetric)
+
+
+def test_negative_local_jacobian_is_rejected():
+    points = np.mgrid[5:29:2, 4:35:2].reshape(2, -1).T.astype(float)
+    # Smooth linear shifts can predict withheld blocks exactly while reversing orientation.
+    shifts = np.column_stack((-1.3 * (points[:, 0] - 16), np.zeros(len(points))))
+    dx, dy, info = fit_residual(points, shifts, (40, 40), 0.1, 30, trusted=True)
+    assert info["reason"] == "foldover"
+    assert info["mode"] == "homog" and not dx.any() and not dy.any()
