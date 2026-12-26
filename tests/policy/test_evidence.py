@@ -119,7 +119,10 @@ def test_required_m4_suites(tmp_path):
 
 def test_m5_requires_core_and_browser_evidence(tmp_path):
     xml = tmp_path / "missing.xml"
-    for group, ids in [("core", ("PBR-01", "PBR-02", "WEB-01")), ("blender", ("WEB-01",))]:
+    for group, ids in [
+        ("core", ("PBR-01", "PBR-02", "WEB-01", "BENCH-01", "BENCH-02", "BENCH-03")),
+        ("blender", ("WEB-01",)),
+    ]:
         cases = required_cases(group)
         for missing in ids:
             rows = "".join(

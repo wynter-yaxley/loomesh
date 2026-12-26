@@ -12,9 +12,9 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5"}
+ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5", "M5.5-A"}
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 48, "bench": 2, "blender": 2, "private": 2}
+MINIMUM_CASES = {"core": 51, "bench": 2, "blender": 2, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 LEVEL = {
     "contracts": 0,
