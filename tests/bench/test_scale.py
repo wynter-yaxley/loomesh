@@ -13,10 +13,11 @@ import psutil
 import pytest
 
 from loomesh import pipeline
-from loomesh.io_ply import exclusive, inspect_ply
+from loomesh.io_ply import exclusive
 from loomesh.manifest import read_current
 from tools.profile_run import profile
-from tools.synthetic import SPOTS, make_pair
+from tools.synthetic import make_pair
+from tools.workload import accuracy
 
 
 def _cli(root, spacing):
@@ -31,23 +32,6 @@ def _cli(root, spacing):
         "--grid-spacing-mm",
         str(spacing),
     ]
-
-
-def _accuracy(ap, points):
-    layout = inspect_ply(ap.flattened_colored_ply)
-    assert layout.n_verts == points
-    with ap.flattened_colored_ply.open("rb") as stream:
-        stream.seek(len(layout.header))
-        block = np.fromfile(stream, dtype=layout.dtype, count=48000)
-        for _ in range(points // len(block) - 1):
-            more = np.fromfile(stream, dtype=layout.dtype, count=len(block))
-            np.testing.assert_array_equal(more, block)
-    ids = [b * 240 + a for a, b, _ in SPOTS]
-    rgb = np.column_stack([block[c][ids] for c in ("red", "green", "blue")])
-    color_error = np.max(abs(rgb.astype(float) - [31, 140, 190]))
-    height_error = np.max(abs(block["z"][ids] - 0.5))
-    assert height_error < 0.05 and color_error <= 1
-    return {"max_color_error_u8": float(color_error), "max_stitch_error_mm": float(height_error)}
 
 
 def _case(tmp_path, repeats, spacing):
@@ -83,7 +67,7 @@ def _case(tmp_path, repeats, spacing):
         "photo_pixels": np.load(ap.dng_feat, mmap_mode="r").size,
         "tps_unknowns": int(np.prod(meta["grid_shape_wh"])),
         "runs": times,
-        **_accuracy(ap, points),
+        **accuracy(ap, points),
     }
 
 
@@ -142,7 +126,7 @@ def test_repeat_and_recover(tmp_path):
     recovered = pipeline.run(replace(task, force=True))
     key = task.paths.flattened_colored_ply.relative_to(root).as_posix()
     assert recovered["stages"]["6a"]["outputs"][key] == baseline["stages"]["6a"]["outputs"][key]
-    _accuracy(task.paths, 48000)
+    accuracy(task.paths, 48000)
     readings = []
     for _ in range(8):
         assert all(r["cached"] for r in pipeline.run(task)["stages"].values())
