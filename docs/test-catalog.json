@@ -205,6 +205,86 @@
       "acceptance": "名称、单位、默认值、范围一致，未知键显式报错或经版本迁移"
     },
     {
+      "milestone": "M2.5",
+      "suite": "policy",
+      "id": "DEBT-01",
+      "test": "test_debt_ratchet",
+      "fixture": "旧超限增长、下降、删除及新增豁免",
+      "acceptance": "按文件和限定名逐项比对，拒绝放宽和未收紧基线"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "policy",
+      "id": "DEBT-02",
+      "test": "test_structure_metrics",
+      "fixture": "嵌套、注释、异步函数与参数",
+      "acceptance": "SLOC、深度、参数及公共类型标注能定位到违规函数"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "policy",
+      "id": "CI-03",
+      "test": "test_required_evidence",
+      "fixture": "漏跑、跳过、重名、错提交、错矩阵与未知任务",
+      "acceptance": "按事件核对矩阵及必跑用例，任何证据不匹配均失败"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "policy",
+      "id": "COV-01",
+      "test": "test_coverage_gate",
+      "fixture": "伪造失去覆盖的脚本、变更行与分支报告",
+      "acceptance": "校验子进程命中、变更行和新模块分支，阈值不足或缺证据失败"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "policy",
+      "id": "SEC-01",
+      "test": "test_security_gate",
+      "fixture": "合成 SARIF 缺失、扫描失败与高风险记录",
+      "acceptance": "拒绝不完整扫描及阻断级告警"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "unit",
+      "id": "PROP-01",
+      "test": "test_sampling_properties",
+      "fixture": "生成多种网格、坐标与图像",
+      "acceptance": "独立双线性参考与生产结果一致，RGB 舍入有界"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "science",
+      "id": "SCI-01",
+      "test": "test_affine_registration_and_color",
+      "fixture": "非对称已知仿射、独立留出地标及色块",
+      "acceptance": "核对坐标顺序、几何位置与通道值，不声称实拍色准"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "science",
+      "id": "SCI-02",
+      "test": "test_synthetic_relief",
+      "fixture": "已知底布与隆起，在刺绣区外拟合",
+      "acceptance": "验证 TPS 求解和凸起保真，报告毫米误差"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "package",
+      "id": "PKG-03",
+      "test": "test_sdist_wheel_install",
+      "fixture": "从源分发包重建 wheel 并独立安装",
+      "acceptance": "在源码树外检查来源、版本、依赖及 CLI"
+    },
+    {
+      "milestone": "M2.5",
+      "suite": "integration",
+      "id": "PERF-01",
+      "test": "test_resource_measurements",
+      "fixture": "重复执行固定的合成投影、采样与 PLY 工作负载",
+      "acceptance": "记录 CPU、墙钟、峰值内存、磁盘、恢复与精度，结束后临时产物释放"
+    },
+    {
       "milestone": "M3",
       "suite": "unit",
       "id": "RAW-01",
