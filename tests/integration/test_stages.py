@@ -15,7 +15,8 @@ def test_project_bake_and_flatten(tmp_path):
     raw = tmp_path / "outside scan.ply"
     ap = ArtifactPaths(tmp_path / "case", raw)
     ap.ensure_dirs()
-    y, x = np.mgrid[-36:37, -48:49]
+    # The grid starts at (u_min, v_max). Local v decreases with image row.
+    y, x = np.mgrid[36:-37:-1, -48:49]
     height = 0.03 * x - 0.02 * y
     # Unit conversion and slopes chosen so that a nontrivial known plane is fitted.
     coords = np.stack((x * 0.15, y * 0.15, height), axis=-1)
@@ -81,6 +82,7 @@ def test_project_bake_and_flatten(tmp_path):
     assert layout.dtype["x"] == np.dtype("<f8")
     result = np.fromfile(ap.flattened_colored_ply, dtype=layout.dtype, offset=len(layout.header))
     np.testing.assert_array_equal(result["x"], points[:, 0])
+    np.testing.assert_array_equal(result["y"], points[:, 1])
     assert np.isfinite(result["z"]).all()
     assert np.std(result["z"]) < np.std(points[:, 2]) * 0.1
     assert ap.flatten_surface.exists() and not ap.mesh_data_flat.exists()
