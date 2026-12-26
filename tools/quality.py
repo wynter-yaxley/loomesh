@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = {"M0", "M1", "M2"}
-JOBS = {"linux-min", "windows", "linux"}
+JOBS = {"linux-min", "linux-311", "windows", "linux"}
 LEVEL = {
     "contracts": 0,
     "paths": 0,
@@ -18,6 +18,7 @@ LEVEL = {
     "warp": 1,
     "io_ply": 1,
     "manifest": 2,
+    "options": 2,
     "pipeline": 4,
     "run_pipeline": 5,
     "cli": 6,
@@ -72,7 +73,11 @@ def check_jobs(results, expected, sha):
 def report(xml, job, sha):
     cases = ET.parse(xml).findall(".//testcase")
     catalog = json.loads((ROOT / "docs/test-catalog.json").read_text(encoding="utf8"))
-    required = {c["test"] for c in catalog["cases"] if c["milestone"] in ACTIVE}
+    required = {
+        c["test"]
+        for c in catalog["cases"]
+        if c["milestone"] in ACTIVE or c["id"] in {"DEBT-01", "DEBT-02", "SEC-01"}
+    }
     actual = {c.attrib["name"].split("[")[0] for c in cases}
     if required - actual or any(
         c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")
@@ -118,7 +123,7 @@ if __name__ == "__main__":
         target.write_text(json.dumps(summary), encoding="utf8")
         check_public(target)
     elif mode == "gate":
-        if args != ["success", "success"]:
+        if args != ["success"] * 4:
             raise SystemExit("required upstream job did not succeed")
         check_jobs([json.loads(p.read_bytes()) for p in Path("results").glob("*.json")], JOBS, sha)
     else:
