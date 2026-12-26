@@ -399,7 +399,7 @@
     {
       "milestone": "M4",
       "suite": "bench",
-      "id": "PERF-01",
+      "id": "PERF-03",
       "test": "test_scaling_and_peak_memory",
       "fixture": "固定栅格逐级增加点数，再固定点数提高栅格分辨率，冷、热缓存分测",
       "acceptance": "计时、进程树峰值内存、临时盘、吞吐与精度同时记录，能区分点数和像素数成本"

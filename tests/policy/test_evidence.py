@@ -1,6 +1,6 @@
 import pytest
 
-from tools.quality import fingerprint, matrix, required_cases, verify
+from tools.quality import fingerprint, matrix, required_cases, verify, verify_all
 from tools.quality import test_evidence as read_cases
 
 
@@ -64,3 +64,54 @@ def test_m3_evidence_cannot_omit_any_group(tmp_path):
         xml.write_text(f"<testsuite>{rows}</testsuite>")
         with pytest.raises(ValueError, match=dict(catalog)[missing]):
             read_cases(xml, catalog)
+
+
+def test_required_m4_suites(tmp_path):
+    assert "PKG-02" in dict(required_cases())
+    assert set(dict(required_cases("private"))) == {"REAL-01", "REAL-02"}
+    jobs = matrix(False)
+
+    def summary(job, cases, suite):
+        return {
+            "job": job,
+            "tests": len(cases),
+            "sha": "new",
+            "result": "success",
+            "suite": suite,
+            "catalog": fingerprint(cases),
+            "platform": "linux",
+            "python": "3.12",
+            "minimum": False,
+        }
+
+    rows = [
+        {
+            **summary(k, required_cases(), "core"),
+            "python": v["python"],
+            "minimum": v["minimum"],
+            "platform": "linux" if k.startswith("linux") else "win32",
+        }
+        for k, v in jobs.items()
+    ]
+    for group, module, identifiers in (
+        ("bench", "test_scale", {"PERF-02", "PERF-03"}),
+        ("blender", "test_exports", {"GLB-01", "GLB-02"}),
+    ):
+        cases = required_cases(group)
+        assert set(dict(cases)) == identifiers
+        xml = tmp_path / "test.xml"
+        items = [f'<testcase classname="tests.{group}.{module}" name="{name}"/>' for _, name in cases]
+        xml.write_text("<testsuite>" + items[0] + "</testsuite>")
+        with pytest.raises(ValueError, match="missing"):
+            read_cases(xml, cases)
+        xml.write_text("<testsuite>" + "".join(items) + "</testsuite>")
+        rows.append(summary(group, cases, read_cases(xml, cases)[1]))
+    states = ["success"] * 7
+    verify_all(rows, jobs, "new", states)
+    for key, value in (("sha", "old"), ("suite", "other"), ("catalog", "old"), ("tests", 1)):
+        with pytest.raises(ValueError):
+            verify_all([*rows[:-1], {**rows[-1], key: value}], jobs, "new", states)
+    with pytest.raises(ValueError):
+        verify_all(rows[:-2], jobs, "new", states)
+    with pytest.raises(ValueError):
+        verify_all(rows, jobs, "new", [*states[:-1], "skipped"])

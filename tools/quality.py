@@ -13,6 +13,8 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE = {"M0", "M1", "M2", "M2.5", "M3"}
+EXTERNAL = {"bench", "blender"}
+MINIMUM_CASES = {"core": 45, "bench": 2, "blender": 2, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 LEVEL = {
     "contracts": 0,
@@ -96,16 +98,25 @@ def fingerprint(values):
     return hashlib.sha256(json.dumps(sorted(values)).encode()).hexdigest()
 
 
-def required_cases():
+def required_cases(group="core"):
     cases = json.loads((ROOT / "docs/test-catalog.json").read_bytes())["cases"]
-    active = [(c["id"], c["test"]) for c in cases if c["milestone"] in ACTIVE]
+    groups = {name: [] for name in MINIMUM_CASES}
+    for case in cases:
+        if case["milestone"] in ACTIVE:
+            group_name = "core"
+        elif case["milestone"] == "M4":
+            group_name = "core" if case["suite"] == "package" else case["suite"]
+        else:
+            continue
+        groups[group_name].append((case["id"], case["test"]))
+    pairs = [entry for entries in groups.values() for entry in entries]
     if (
-        len(dict(active)) != len(active)
-        or len(set(dict(active).values())) != len(active)
-        or len(active) < 44
+        len(dict(pairs)) != len(pairs)
+        or len(set(dict(pairs).values())) != len(pairs)
+        or any(len(groups[k]) < n for k, n in MINIMUM_CASES.items())
     ):
         raise ValueError("missing or duplicate active catalog entry")
-    return active
+    return groups[group]
 
 
 def test_evidence(xml, required):
@@ -121,7 +132,7 @@ def test_evidence(xml, required):
 
 
 def report(xml, job, sha):
-    required = required_cases()
+    required = required_cases(job if job in EXTERNAL else "core")
     count, suite = test_evidence(xml, required)
     minimum = os.environ.get("LOOMESH_MINIMUM") == "true"
     if minimum:
@@ -157,6 +168,28 @@ def verify(results, jobs, sha):
             or row["platform"] != ("linux" if job["os"] == "ubuntu-latest" else "win32")
         ):
             raise ValueError(f"wrong evidence for {job['name']}")
+
+
+def verify_all(rows, jobs, sha, statuses):
+    if statuses != ["success"] * 7:
+        raise ValueError("required upstream job did not succeed")
+    check_jobs(rows, set(jobs) | EXTERNAL, sha)
+    verify([r for r in rows if r["job"] in jobs], jobs, sha)
+    for row in rows:
+        if row["job"] not in EXTERNAL:
+            continue
+        cases = required_cases(row["job"])
+        module = "test_scale" if row["job"] == "bench" else "test_exports"
+        names = [(f"tests.{row['job']}.{module}", name) for _, name in cases]
+        if (
+            row["catalog"] != fingerprint(cases)
+            or row["tests"] != len(cases)
+            or row["suite"] != fingerprint(names)
+            or row["platform"] != "linux"
+            or row["python"] != "3.12"
+            or row["minimum"] is not False
+        ):
+            raise ValueError("incorrect external evidence")
 
 
 def _check_sdist(path, scan):
@@ -209,9 +242,12 @@ def check_public(path):
 def summarize(job, sha):
     from coverage_gate import measure
 
-    stats = measure(os.environ.get("BASE_SHA") if job == "linux" else None)
-    summary = report("reports/tests.xml", job, sha)
-    record = f"{job}: {summary['tests']} tests, coverage {stats}"
+    xml = job if job in EXTERNAL else "tests"
+    summary = report(f"reports/{xml}.xml", job, sha)
+    record = f"{job}: {summary['tests']} tests"
+    if job not in EXTERNAL:
+        stats = measure(os.environ.get("BASE_SHA") if job == "linux" else None)
+        record += f", coverage {stats}"
     print(record)
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as stream:
@@ -226,17 +262,18 @@ if __name__ == "__main__":
     jobs = matrix(os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"))
     if mode == "matrix":
         print(json.dumps({"include": list(jobs.values())}, separators=(",", ":")))
-    elif mode == "report":
+    elif mode in {"report", "suite"}:
         sha, job = args
+        if (job in EXTERNAL) != (mode == "suite"):
+            raise SystemExit("unexpected suite")
         summarize(job, sha)
     elif mode == "gate":
         sha, *statuses = args
-        if statuses != ["success"] * 6:
-            raise SystemExit("required upstream job did not succeed")
         files = list(Path("results").rglob("*.json"))
         for f in files:
             check_public(f)
-        verify([json.loads(p.read_bytes()) for p in files], jobs, sha)
+        verify_all([json.loads(p.read_bytes()) for p in files], jobs, sha, statuses)
+        print("Verified Blender and resource suites")
         print(f"Verified all {len(jobs)} environments at {sha}")
     else:
         raise SystemExit("unknown mode")

@@ -1,6 +1,6 @@
 # 测试和科研验收
 
-[用例目录](test-catalog.json) 共 55 项，[CI 规则](../tools/quality.py) 启用其中 44 项。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
+[用例目录](test-catalog.json) 共 55 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 49 项，核心矩阵 45 项，资源和 Blender 各 2 项。另有 2 项受控验收，余下 4 项为后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
 
 在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
 
@@ -16,7 +16,7 @@ python tools/quality.py report local local
 
 拆分或缩小超限项后用 `python tools/debt.py --write` 收紧，再对照改动前的可信提交执行 `--base`。新增超限不会自动入账。基线见 `tools/debt.json`。C901 由此命令独立执行。SLOC 逐行统计含代码标记的行，不含文档字符串、纯注释和空行。控制嵌套按 AST 计，含 elif 对应的嵌套 if。类型范围包括所有共享核心模块，依赖 Blender 的脚本继续接受 Ruff、层级与规模检查。GPU 枚举时两个渲染适配器必须分别尝试每个后端，因此仅在对应异常分支说明 PERF203 例外。
 
-共享核心的新增可执行行覆盖率要求至少 90%，新核心模块的分支覆盖率至少 85%。具体统计方法见[覆盖率检查](../tools/coverage_gate.py)。CI 在两个独立环境中分别安装直接构建的 wheel 和经 sdist 重建的 wheel。设置 `LOOMESH_WHEEL_DEPS=1` 可在本地复跑完整依赖安装。
+共享核心的新增可执行行覆盖率要求至少 90%，新核心模块的分支覆盖率至少 85%。具体统计方法见[覆盖率检查](../tools/coverage_gate.py)。CI 在两个独立环境中分别安装直接构建的 wheel 和经 sdist 重建的 wheel。两条路径始终安装运行依赖、执行 pip check，并在源码树外读取合成 DNG 和 PLY，运行到展平科研 PLY 后对照坐标和颜色。
 
 **依赖审计。** [审计脚本](../tools/audit.py) 对 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) 保留限时告警。仅在它是唯一发现、扫描器未报告可用修复且 LooMesh 与已安装的 Matplotlib 源码均未发现 ImageMath 引用时放行。该判定于 UTC 2027-01-15 失效。依赖本身仍受影响。
 
@@ -30,7 +30,6 @@ python tools/quality.py report local local
 
 ```text
 tests/
-  fixtures/      # 可再生成的小输入、独立答案、固定随机种子
   policy/        # 导入约束、参数一致性、CI 规则反例
   unit/          # 字节布局、几何、颜色、采样
   integration/   # 文件、进程、恢复、CLI 与 API
@@ -38,12 +37,10 @@ tests/
   package/       # 对已安装包的黑盒检查
   blender/       # 导出、独立格式校验、回导、重开
   private/       # 仅保留验证逻辑与匿名数据接口
-benchmarks/      # 不带覆盖率插桩的性能任务
-tools/ci/        # 汇总、对比、隐私检查，逻辑本身也有测试
+  bench/         # 不带覆盖率插桩的规模和恢复测试
+tools/           # 汇总、构造夹具、独立校验及隐私检查
 .github/workflows/
-  ci.yml         # push main、可选外部 PR、手动
-  extended.yml   # 定期与手动全矩阵、合成导出、趋势
-  release.yml    # 候选包、证据汇总，无自动公开发布
+  ci.yml         # 推送和 PR 跑常规矩阵，定时与手动跑完整矩阵
 ```
 
 单独运行某组用例时按目录选择，例如 `python -m pytest tests/unit`。完整对账使用全部已启用套件的报告。
@@ -66,7 +63,7 @@ Python 3.10–3.12 来自现有分类器。初轮先验证干净环境能否装�
 
 ### 3.3　总检查和质量标准
 
-1. **先列预期。** 根据事件、目标、矩阵和已启用里程碑生成必跑清单。清单变更也被测试。早期不把将来 45 项写成永久 skip。补上测试并验证其能发现故障后再启用对应条目。
+1. **先列预期。** 根据事件、目标、矩阵和已启用里程碑生成必跑清单。清单变更也被测试。计划项不设永久 skip。补上测试并验证其能发现故障后再启用对应条目。
 2. **逐项对账。** 独立总检查在上游失败或跳过时仍运行。对照任务名、矩阵维度、用例 ID、代码提交、候选摘要和结果。必跑项零收集、缺报告、缺结果、重复矛盾、取消、意外 SKIP、错误提交、非预期 xfail 均不能通过。计划外任务标为未请求。可选硬件不可用时记 SKIP 并说明原因。[GitHub Actions 的 needs 依赖语义](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds)决定了汇总任务需要显式处理上游失败。
 3. **留足证据。** 每个任务产出 JUnit、测试计数、失败原因和环境摘要。基准另存有单位的 JSON。仅在受控目录产出真实图片与逐点误差图。公共 CI 默认只上传合成数据报告，不能直接打包整个作品目录。失败重跑不得掩盖首次失败。
 4. **先定测量范围。** 从第一天记录 src/loomesh 的语句与分支覆盖，连从未被导入的文件也要列出。迁移期单独列未纳入的旧脚本和 Blender 适配器，禁止靠扩大排除范围提高百分比。稳定后建议新改核心代码行覆盖 ≥90%，关键模块分支覆盖 ≥85%。小改动逐条复核遗漏，阈值先观察再启用。所有已登记的数据破坏反例强制全过。
@@ -91,7 +88,7 @@ Python 3.10–3.12 来自现有分类器。初轮先验证干净环境能否装�
 | TPS-01 至 03 | [连续表面](../tests/science/test_surface.py)在下采样前排除半径 3.6 mm 的留出区，内圈 2.4 mm 计分。底布 RMSE ≤0.05 mm，最大误差 <0.08 mm。0.5 mm 高、σ 为 0.8 mm 的针脚峰高误差 ≤10%，半径 2.4 mm 内的积分体积误差 ≤20%，峰位误差 ≤0.15 mm。通过共同坐标比较 0.10 和 0.15 mm/px 以及两种拟合格距 |
 | PIPE-01 | [小型生产流程](../tests/integration/test_synthetic.py)输入 48,000 个顶点的二进制扫描与独立绘制的显影图。仅替代相机显影，止于 Blender 前。实际执行特征提取、配准、块数不足的回退、上色、展平和贴图，校验清单、顶点、面、颜色、遮罩和第二次执行的缓存命中 |
 
-覆盖率检查要求投影、全局配准、局部配准与上色、贴图、展平五个阶段脚本各自至少命中 25% 的可执行语句。实物扫描、原始作品分辨率的粗搜、相机兼容性、Blender 导出与千万点资源预算需在受控环境单独验证。当前短测不能证明这些能力。
+覆盖率检查要求投影、全局配准、局部配准与上色、贴图、展平五个阶段脚本各自至少命中 25% 的可执行语句。实物扫描、原始作品分辨率的粗搜、相机兼容性、实际作品的 Blender 导出与千万点资源预算需在受控环境单独验证。当前短测不能证明这些能力。
 
 ### 4.1　构造有独立答案的合成数据
 
@@ -130,3 +127,38 @@ n(u,v) = normalize(-∂z/∂u, -∂z/∂v, 1)         解析无噪声组令 ε=0
 - 配准误差用独立人工对应点或校准靶。DNG 像素须通过局部逆映射换到实际毫米，不能直接乘 PLY 栅格步长。样本量不足时同时展示逐点值。NCC 是相似度，不能直接换算为定位误差。
 - 展平前后底布标准差在拟合区和留出区分别计算。针脚高度相对独立参考底布计算，对近零凸起使用绝对误差。明确原扫描、投影栅格、展示网格三种分辨率。仪器标称精度不能代替数字化端到端精度。
 - GLB 用 [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator/blob/main/README.md)检查格式与资源，再用 Blender 和目标 WebGL 查看器检查材质、掠射光方向、四角色块及物理尺寸。跨设备渲染按区域比对，避免用整张 PNG 字节相等代替语义验收。
+
+### 4.4　M4 导出与规模验收
+
+每次推送都核对核心矩阵、`bench` 和 `blender` 的用例、提交、平台及清单指纹。三套测试各有独立的 JUnit。普通 `pytest` 只收集核心套件。外部作业的 XML 也必须有全部必跑项，丢失、跳过或失败都会阻断总检查。早期目录中两个测试共用了 PERF-01。保留已启用的 M2.5 编号，新启用的规模测试改用 PERF-03。
+
+在开发环境中将 Blender 可执行文件设为 `BLENDER_BIN`，在 Node.js 能找到的模块目录安装 `gltf-validator@2.0.0-dev.3.10`。CI 用 Linux Blender 4.5.3 并校验下载摘要。这些工具只参与导出验收。
+
+```sh
+python -m pytest -q -s tests/blender --junitxml=reports/blender.xml
+python tools/quality.py suite local blender
+python -m pytest -q -s tests/bench --junitxml=reports/bench.xml
+python tools/quality.py suite local bench
+```
+
+- **GLB-01 / GLB-02** 使用 9×9 和 129×129 网格。独立解析索引三角形、米制坐标、UV、切线帧、内嵌 PNG 和 PBR 通道，并要求 Khronos 格式错误为零。移开源贴图后，在新 Blender 进程内清场重开普通版和展平版 GLB 与 blend，通过四角颜色和已知方向光验证法线方向。故障注入覆盖缺材质、缺 UV、错误尺度、法线反向及脚本异常。仍需在目标 WebGL 查看器上人工复核实际作品。
+- **PERF-03** 对照 0.20 和 0.15 mm 栅格，再固定 0.20 mm 扩大输入。每块 48,000 个点，`LOOMESH_SCALE` 取 `quick`、`extended`、`workstation` 时分别使用 2、21、209 块。普通推送用第一档，完整矩阵用第二档，千万点档在工作机显式运行。重复相同几何只测点流规模。每档都要核对点数、重复块、颜色码值误差 ≤1 和八处峰高误差 <0.05 mm。
+- 以独立进程计冷启动和校验缓存的墙钟、分阶段耗时、吞吐、栅格与照片像素、TPS 未知数及匹配块数。进程树 RSS 之和可能重复计共享页。工作区文件逻辑字节按设备和 inode 去重，包含输入和快照。约 100 ms 的采样可能漏掉短峰值。跨机数据只作观察，同机对照应固定依赖、线程和负载。
+- **PERF-02** 验证失败后成功快照未变、重试输出一致、CLI 和 API 缓存命中及文件可重新命名。连续 8 次热运行，比较第 2–4 和末 3 次的中位数，句柄增长上限 4、常驻内存增长上限 128 MiB。检查预期快照数量与临时文件。此项只检出持续增长，不能证明永无泄漏。
+
+### 4.5　受控回归
+
+只在受控机保留原件、清单、标注、分组与逐点报告。先保存独立基线、候选 wheel 的 SHA-256、原始输入摘要、设备分组、阈值和人工审核要求。在新目录用该 wheel 执行 `--flatten-ply`，再执行 `--assets --flatten`，两次均显式指定同一对只读输入和相同参数。复核原件摘要、显影裁切与线性图、配准模式、颜色有效率及两版导出。将 `LOOMESH_PRIVATE_MANIFEST` 指向受控 JSON 后，在公开 CI 以外运行 `python -m pytest -q -s tests/private`。缺证据会失败。公开 CI 只测试清单校验器的人工反例。
+
+[回归检查器](../tools/real_evidence.py) 读取清单字段 `wheel`、`sha256`、`repeat_limit_mm` 和 `captures`。文件路径均相对执行目录或由本地映射给出。每次采集一项。
+
+| 字段 | 要求 |
+|---|---|
+| `work`、`device`、`split` | 匿名作品与设备分组。至少两件 development 作品，holdout 的作品、设备和原始文件均与开发组隔离 |
+| `inputs`、`folder`、`baseline` | inputs 内为 ply、dng 两个 SHA-256。folder 对应本次输出目录。拒绝的采集留空并计入失败率。baseline 为冻结的展平元数据文件 |
+| `decoder`、`qa_approved` | 预期 decode_method、人工核验导出和质检图后的布尔结论 |
+| `landmarks`、`annotation_mm` | 独立标注的 [栅格列, 栅格行, 显影图 x, 显影图 y] 列表和标注分歧。先逆单应，再局部求解位移场的逆，换算到毫米 |
+| `profile_id`、`profile` | 同件同名剖面按相同物理位置排序，每点为 [栅格整列, 整行, 相对独立底布的参考高度 mm]。采集之间允许栅格坐标变化 |
+| `limits` | 逐件预先约定的绝对差上限 raw_std_mm、flat_std_mm、flat_p99_p1_mm、motif_mm，以及 landmark_p95_mm、stitch_max_mm、annotation_mm 和 invalid_fraction |
+
+REAL-01 逐件检查阶段代码和产物摘要、相机、历史差异、人工地标、剖面与 QA。主图案掩码随配准变化，均值不能替代独立剖面。REAL-02 要求同件不同原始输入的重拍或重扫，计算各匹配剖面的最大点间极差并按组报告失败比例。仅重跑同一文件不能证明采集重复性。清单由维护者核定，文件摘要无法证明采集独立性。两项均不计入公开 CI 成功数。

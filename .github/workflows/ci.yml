@@ -89,6 +89,52 @@ jobs:
           args=()
           if [[ "$EXTENDED" == "true" ]]; then args+=(--extended); fi
           python tools/benchmark.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Profile full synthetic runs and recovery
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          OPENCV_FOR_THREADS_NUM: "1"
+          LOOMESH_SCALE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'extended' || 'quick' }}
+        run: |
+          python -m pytest -q tests/bench --basetemp="$RUNNER_TEMP/loomesh-scale" --junitxml=reports/bench.xml
+          report=$(find "$RUNNER_TEMP/loomesh-scale" -type f -name scale.json)
+          test -s "$report"
+          cat "$report"
+          python tools/quality.py suite ${{ github.sha }} bench
+      - uses: actions/upload-artifact@v6
+        with:
+          name: summary-bench
+          path: reports/bench.json
+          if-no-files-found: error
+
+  blender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - run: python -m pip install -e ".[dev]"
+      - name: Install pinned validator and verify Blender archive
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/validator" --ignore-scripts --no-audit --no-fund gltf-validator@2.0.0-dev.3.10
+          echo "NODE_PATH=$RUNNER_TEMP/validator/node_modules" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o blender.tar.xz
+          echo '975c58fcb244273838534bba771e64ad87739216b0f9b39a888531a49a72d845  blender.tar.xz' | sha256sum --check -
+          tar -xf blender.tar.xz
+          echo "BLENDER_BIN=$RUNNER_TEMP/blender-4.5.3-linux-x64/blender" >> "$GITHUB_ENV"
+      - run: python -m pytest -q tests/blender --junitxml=reports/blender.xml
+      - run: python tools/quality.py suite ${{ github.sha }} blender
+      - uses: actions/upload-artifact@v6
+        with:
+          name: summary-blender
+          path: reports/blender.json
+          if-no-files-found: error
 
   tests:
     needs: plan
@@ -99,7 +145,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      LOOMESH_WHEEL_DEPS: "1"
       LOOMESH_MINIMUM: ${{ toJSON(matrix.minimum) }}
       OPENBLAS_NUM_THREADS: "1"
     steps:
@@ -129,7 +174,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [plan, lint, security, audit, resources, tests]
+    needs: [plan, lint, security, audit, resources, blender, tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -138,4 +183,4 @@ jobs:
           pattern: summary-*
           path: results
           merge-multiple: false
-      - run: python3 tools/quality.py gate ${{ github.sha }} ${{ needs.plan.result }} ${{ needs.lint.result }} ${{ needs.security.result }} ${{ needs.audit.result }} ${{ needs.resources.result }} ${{ needs.tests.result }}
+      - run: python3 tools/quality.py gate ${{ github.sha }} ${{ needs.plan.result }} ${{ needs.lint.result }} ${{ needs.security.result }} ${{ needs.audit.result }} ${{ needs.resources.result }} ${{ needs.blender.result }} ${{ needs.tests.result }}
