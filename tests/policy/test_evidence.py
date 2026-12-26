@@ -46,3 +46,21 @@ def test_required_evidence(tmp_path):
     xml.write_text(f"<testsuite>{case.format('')}</testsuite>")
     with pytest.raises(ValueError, match="missing"):
         read_cases(xml, [("ID", "other")])
+
+
+def test_m3_evidence_cannot_omit_any_group(tmp_path):
+    catalog = required_cases()
+    ids = {
+        f"{prefix}-{i:02d}"
+        for prefix, n in (("RAW", 3), ("MAP", 1), ("REG", 3), ("TPS", 3), ("PIPE", 1))
+        for i in range(1, n + 1)
+    }
+    assert ids <= set(dict(catalog))
+    xml = tmp_path / "incomplete.xml"
+    for missing in sorted(ids):
+        rows = "".join(
+            f'<testcase classname="suite" name="{name}"/>' for key, name in catalog if key != missing
+        )
+        xml.write_text(f"<testsuite>{rows}</testsuite>")
+        with pytest.raises(ValueError, match=dict(catalog)[missing]):
+            read_cases(xml, catalog)

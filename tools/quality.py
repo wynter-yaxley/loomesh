@@ -12,7 +12,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2", "M2.5"}
+ACTIVE = {"M0", "M1", "M2", "M2.5", "M3"}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 LEVEL = {
     "contracts": 0,
@@ -102,7 +102,7 @@ def required_cases():
     if (
         len(dict(active)) != len(active)
         or len(set(dict(active).values())) != len(active)
-        or len(active) < 33
+        or len(active) < 44
     ):
         raise ValueError("missing or duplicate active catalog entry")
     return active
