@@ -101,6 +101,7 @@ class ArtifactPaths:
         self.dng_feat = self.cache / "dng_feat.npy"
         self.ply_frame = self.cache / "ply_frame.npz"
         self.ply_maps = self.cache / "ply_maps.npz"
+        self.coarse_alignment = self.cache / "coarse_alignment.npz"
         self.alignment_result = self.cache / "alignment_result.npz"
         self.flatten_surface = self.cache / "flatten_surface.npz"
         self.mesh_data = self.cache / "mesh_data.npz"

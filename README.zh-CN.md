@@ -85,6 +85,34 @@ artifact/
 | 6a | `step6_flatten_cloth.py` | 加权双调和底布褶皱展平、法向校正与微观针脚高度保留 |
 | 6b | `step6_pack_and_verify_flat_glb.py` | 在 Blender 中导出展平版 `.glb`/`.blend` 并完成回导渲染验证 |
 
+## 复现与科研展平
+
+使用 `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` 可在没有 Blender 时生成展平 PLY。
+`--flatten` 单独使用也会构建必要贴图。用 `--ply` 和 `--dng` 指定原件。
+`--force` 强制重算。显式跳步要求已验证的缓存。当前成功清单位于作品目录的 `.loomesh/current.json`，快照与私有数据均不要提交。
+
+| 参数 | 默认值 | 作用 |
+|---|---|---|
+| `--lam2` | `1.0` | 有限正数，TPS 平滑系数 |
+| `--grid-spacing-mm` | `0.15` | PLY 栅格间距，毫米 |
+| `--pre-sigma-mm` | `0.15` | 浮雕预滤波标准差，毫米 |
+| `--rbf-smoothing` | `400.0` | RBF 平滑系数 |
+| `--rbf-max-mm` | `3.0` | 局部位移上限，毫米 |
+| `--lam2-sweep` | `()` | 额外比较的平滑系数 |
+| `--engine` | `CYCLES` | 第 4 步渲染引擎 |
+| `--samples` | `24` | 第 4 步每视角采样数 |
+| `--decimate-ratio` | `1.0` | 第 4 步减面比例，范围 (0, 1] |
+
+```python
+from loomesh import PipelineConfig, plan, run
+
+task = plan("./artifact", targets=["flattened_ply"], config=PipelineConfig(lam2=4.0))
+report = run(task)
+```
+
+支持小端二进制 PLY，首元素为顶点，要求浮点坐标与法线。可选 uchar RGB 与索引面，保留未知标量顶点属性。
+参见[工程规范](docs/engineering.md)和[测试与科研验收](docs/testing.md)。
+
 ## 后续路线图（Roadmap）
 
 - [ ] 进一步泛化刺绣前景分割策略，适配深色底布与高复杂纹理织物。

@@ -173,7 +173,8 @@ def _apply_gain_maps(raw_f: np.ndarray, maps: list[dict]) -> None:
             interpolation=cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_REPLICATE,
         )
-        assert gain_plane.shape == (sub_h, sub_w)
+        if not (gain_plane.shape == (sub_h, sub_w)):
+            raise ValueError('Unexpected shape for input data')
         raw_f[top:bottom:rp, left:right:cp] *= gain_plane
 
 

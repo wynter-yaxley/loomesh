@@ -8,19 +8,19 @@ from scipy.ndimage import gaussian_filter, binary_closing, binary_erosion
 try:
     from .geometry import pca_frame
     from .io_ply import vertex_layout
+    from .contracts import PipelineConfig, add_projection_options
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import pca_frame
     from io_ply import vertex_layout
+    from contracts import PipelineConfig, add_projection_options
     from paths import ArtifactPaths
 
-MM_PER_PX = 0.15
 SAMPLE_COUNT = 250_000
 CHUNK_SIZE = 2_000_000
 
 # Band-pass scales (tuned to suppress ~15-25mm cloth folds & 1px scan speckle while preserving 0.2-3mm embroidery relief)
-SIGMA_PRE_MM = 0.15      # 1.0 px gentle denoising
 SIGMA_HEIGHT_MM = 2.0    # ~13.3 px high-pass cutoff for height relief
 SIGMA_HEIGHT_CHECK_MM = 3.0
 SIGMA_HEIGHT_WIDE_MM = 5.0
@@ -52,7 +52,10 @@ def main():
     p = argparse.ArgumentParser(description="Step 2: Build PLY canonical local frame and relief feature maps")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
+    add_projection_options(p)
     args = p.parse_args()
+    cfg = PipelineConfig(grid_spacing_mm=args.grid_spacing_mm, pre_sigma_mm=args.pre_sigma_mm)
+    MM_PER_PX, SIGMA_PRE_MM = cfg.grid_spacing_mm, cfg.pre_sigma_mm
 
     ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
     ap.ensure_dirs()

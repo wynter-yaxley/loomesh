@@ -28,6 +28,7 @@ def parse_args() -> argparse.Namespace:
     argv = argv[argv.index("--") + 1 :] if "--" in argv else []
     p = argparse.ArgumentParser(description="Step 5b: Pack PBR mesh to GLB/.blend and verify in Blender")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
+    p.add_argument("--ply", type=Path, help="Original scan used for naming")
     return p.parse_args(argv)
 
 # Compact 5x7 bitmap font (no PIL dependency inside Blender)
@@ -375,7 +376,7 @@ def main() -> None:
     from mathutils import Vector
     global GLB_OUT, BLEND_OUT, RENDER_OUT, REPORT_OUT
     args = parse_args()
-    ap = ArtifactPaths(args.artifact_dir)
+    ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
     ap.ensure_dirs()
     GLB_OUT = ap.glb
     BLEND_OUT = ap.blend
@@ -440,11 +441,11 @@ def main() -> None:
     verify_info = inspect_imported_scene()
 
     # Check if normals/vertices/bbox look sane
-    assert verify_info["verts"] > 100_000, "Too few vertices after GLB re-import!"
-    assert verify_info["faces"] > 200_000, "Too few faces after GLB re-import!"
-    assert len(verify_info["uv_layers"]) >= 1, "Missing UV layer after GLB re-import!"
+    if not verify_info["verts"] or verify_info["faces"] != meta["mesh_tris"]:
+        raise ValueError("Unexpected geometry after GLB re-import")
+    if not verify_info["uv_layers"]:
+        raise ValueError("Missing UV layer after GLB re-import")
 
-    # 5. Render 4-view Cycles QA sheet from the RE-IMPORTED GLB
     dev = configure_cycles(width=960, height=720, samples=32)
     print(f"[Cycles] Active render device: {dev}", flush=True)
 

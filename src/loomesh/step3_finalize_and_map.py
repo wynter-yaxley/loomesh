@@ -10,17 +10,24 @@ from scipy.interpolate import RBFInterpolator
 
 try:
     from .io_ply import write_colors
+    from .warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
+    from .contracts import PipelineConfig, add_rbf_options
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from io_ply import write_colors
+    from warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
+    from contracts import PipelineConfig, add_rbf_options
     from paths import ArtifactPaths
 
 def main() -> None:
     _parser = argparse.ArgumentParser(description="Step 3b: Finalize RBF alignment and map colors to full PLY")
     _parser.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     _parser.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
+    _parser.add_argument("--from-coarse", action="store_true")
+    add_rbf_options(_parser)
     _args = _parser.parse_args()
+    config = PipelineConfig(rbf_smoothing=_args.rbf_smoothing, rbf_max_mm=_args.rbf_max_mm)
     AP = ArtifactPaths(_args.artifact_dir, ply_path=_args.ply)
     AP.ensure_dirs()
     WORK = str(AP.cache)
@@ -33,7 +40,7 @@ def main() -> None:
     # ---------------------------------------------------------------------------
     # 1. Load upstream data & homography from Step A-B
     # ---------------------------------------------------------------------------
-    al = np.load(os.path.join(WORK, "alignment_result.npz"), allow_pickle=True)
+    al = np.load(AP.coarse_alignment if _args.from_coarse else AP.alignment_result)
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
     H_init = al["H_init"].astype(np.float64)
     frame = np.load(os.path.join(WORK, "ply_frame.npz"))
@@ -164,7 +171,7 @@ def main() -> None:
     qx, qy = np.meshgrid(np.linspace(0, W_p - 1, qw), np.linspace(0, H_p - 1, qh))
     qpts = np.column_stack([qx.ravel(), qy.ravel()])
 
-    rbf = RBFInterpolator(pts, shifts, kernel="thin_plate_spline", smoothing=400.0, degree=1)
+    rbf = RBFInterpolator(pts, shifts, kernel="thin_plate_spline", smoothing=config.rbf_smoothing, degree=1)
     uv = rbf(qpts).reshape(qh, qw, 2).astype(np.float32)
 
     dist_mask = np.zeros((qh, qw), dtype=np.uint8)
@@ -176,9 +183,10 @@ def main() -> None:
     flow_dx = cv2.resize(uv[..., 0] * env, (W_p, H_p), interpolation=cv2.INTER_LINEAR).astype(np.float32)
     flow_dy = cv2.resize(uv[..., 1] * env, (W_p, H_p), interpolation=cv2.INTER_LINEAR).astype(np.float32)
 
-    # Hard safety cap <= 20 px (3.0 mm)
+    # Limit physical displacement at the actual scan grid spacing
     mag = np.hypot(flow_dx, flow_dy)
-    max_cap = 20.0
+    spacing = float(frame["mm_per_px"])
+    max_cap = config.rbf_max_mm / spacing
     scale_cap = np.where(mag > max_cap, max_cap / np.maximum(mag, 1e-6), 1.0).astype(np.float32)
     flow_dx *= scale_cap
     flow_dy *= scale_cap
@@ -281,7 +289,7 @@ def main() -> None:
         he = ncc(ps, w_e_h[y0:y1, x0:x1], rm)
         fe = ncc(ps, w_e_f[y0:y1, x0:x1], rm)
         md = float(mag[y0:y1, x0:x1].mean())
-        print(f"  {rname:26s} | mix37: {hm:.4f}->{fm:.4f} ({fm-hm:+.4f}) | edge: {he:.4f}->{fe:.4f} ({fe-he:+.4f}) | mean|d|={md:.2f}px ({md*0.15:.2f}mm)", flush=True)
+        print(f"  {rname:26s} | mix37: {hm:.4f}->{fm:.4f} ({fm-hm:+.4f}) | edge: {he:.4f}->{fe:.4f} ({fe-he:+.4f}) | mean|d|={md:.2f}px ({md*spacing:.2f}mm)", flush=True)
 
     np.savez_compressed(
         os.path.join(WORK, "alignment_result.npz"),
@@ -409,51 +417,6 @@ def main() -> None:
     b10, b11, b12 = float(basis[1, 0]), float(basis[1, 1]), float(basis[1, 2])
     ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
 
-    H = H_ply_to_dng
-    h00, h01, h02 = float(H[0, 0]), float(H[0, 1]), float(H[0, 2])
-    h10, h11, h12 = float(H[1, 0]), float(H[1, 1]), float(H[1, 2])
-    h20, h21, h22 = float(H[2, 0]), float(H[2, 1]), float(H[2, 2])
-
-    def bilinear_sample_f32(img2d, xs, ys):
-        """Fast bilinear sampling of float32 2D array with boundary clamp."""
-        h, w = img2d.shape
-        xc = np.clip(xs, 0.0, w - 1.0001)
-        yc = np.clip(ys, 0.0, h - 1.0001)
-        x0 = xc.astype(np.int32)
-        y0 = yc.astype(np.int32)
-        wx = (xc - x0).astype(np.float32)
-        wy = (yc - y0).astype(np.float32)
-        v00 = img2d[y0, x0]
-        v01 = img2d[y0, x0 + 1]
-        v10 = img2d[y0 + 1, x0]
-        v11 = img2d[y0 + 1, x0 + 1]
-        return (v00 * (1.0 - wx) + v01 * wx) * (1.0 - wy) + (v10 * (1.0 - wx) + v11 * wx) * wy
-
-    def bilinear_sample_rgb_u8(rgb_img, xs, ys):
-        """Fast bilinear sampling of uint8 HxWx3 RGB array with boundary clamp."""
-        h, w, _ = rgb_img.shape
-        xc = np.clip(xs, 0.0, w - 1.0001)
-        yc = np.clip(ys, 0.0, h - 1.0001)
-        x0 = xc.astype(np.int32)
-        y0 = yc.astype(np.int32)
-        wx = (xc - x0).astype(np.float32)
-        wy = (yc - y0).astype(np.float32)
-        w00 = (1.0 - wx) * (1.0 - wy)
-        w01 = wx * (1.0 - wy)
-        w10 = (1.0 - wx) * wy
-        w11 = wx * wy
-        out = np.empty((xs.size, 3), dtype=np.uint8)
-        for c in range(3):
-            ch = rgb_img[..., c]
-            val = (
-                ch[y0, x0].astype(np.float32) * w00
-                + ch[y0, x0 + 1].astype(np.float32) * w01
-                + ch[y0 + 1, x0].astype(np.float32) * w10
-                + ch[y0 + 1, x0 + 1].astype(np.float32) * w11
-            )
-            out[:, c] = np.clip(np.rint(val), 0, 255).astype(np.uint8)
-        return out
-
     n_verts = 0
     chunk_size = 500_000
     n_oob = 0
@@ -475,18 +438,7 @@ def main() -> None:
         col = (u - u_min) * inv_res
         row = (v_max - v) * inv_res
 
-        # Apply smooth RBF displacement field in PLY grid space
-        dxf = bilinear_sample_f32(flow_dx, col, row)
-        dyf = bilinear_sample_f32(flow_dy, col, row)
-        col_s = col + dxf
-        row_s = row + dyf
-
-        # Project to DNG pixel coordinates via Homography
-        hx = h00 * col_s + h01 * row_s + h02
-        hy = h10 * col_s + h11 * row_s + h12
-        hw = h20 * col_s + h21 * row_s + h22
-        dng_x = hx / hw
-        dng_y = hy / hw
+        dng_x, dng_y = map_ply_grid_to_dng(col, row, flow_dx, flow_dy, H_ply_to_dng)
 
         oob = (dng_x < 0.0) | (dng_x > W_d - 1.0) | (dng_y < 0.0) | (dng_y > H_d - 1.0)
         n_oob += int(oob.sum())
@@ -532,12 +484,6 @@ def main() -> None:
         sat = (bs.max(axis=1) - bs.min(axis=1)).astype(np.float32)
         print(f"  Cloth RGB p50={np.percentile(bs,50,axis=0).round(1).tolist()}, median(max-min)={float(np.median(sat)):.1f}", flush=True)
 
-
-    # Remove temporary cache files created during iteration
-    for fn in ["_tmp_warped_h.npy", "_tmp_warped_f.npy", "_tmp_ply_sub.npy", "_tmp_shade.npy", "align_grid_debug.png"]:
-        p = os.path.join(WORK, fn)
-        if os.path.exists(p):
-            os.remove(p)
 
     print(f"\nALL DONE in {time.time()-t0:.2f}s", flush=True)
 

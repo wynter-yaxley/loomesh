@@ -23,13 +23,15 @@ import numpy as np
 from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter
 
 try:
-    from .geometry import pixel_uv
+    from .geometry import compute_upright_rotation_2d, pixel_uv
     from .io_ply import vertex_layout
+    from .warp import bilinear_sample_f32, map_ply_grid_to_dng, bilinear_sample_rgb_u8
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from geometry import pixel_uv
+    from geometry import compute_upright_rotation_2d, pixel_uv
     from io_ply import vertex_layout
+    from warp import bilinear_sample_f32, map_ply_grid_to_dng, bilinear_sample_rgb_u8
     from paths import ArtifactPaths
 
 
@@ -53,74 +55,6 @@ def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> n
 
 
 # Exact copies of bilinear samplers from step3_finalize_and_map.py
-def bilinear_sample_f32(img2d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    h, w = img2d.shape
-    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
-    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
-    x0 = np.floor(xc).astype(np.int32)
-    y0 = np.floor(yc).astype(np.int32)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    wx = (xc - x0).astype(np.float32)
-    wy = (yc - y0).astype(np.float32)
-    v00 = img2d[y0, x0]
-    v01 = img2d[y0, x1]
-    v10 = img2d[y1, x0]
-    v11 = img2d[y1, x1]
-    return (v00 * (1.0 - wx) + v01 * wx) * (1.0 - wy) + (v10 * (1.0 - wx) + v11 * wx) * wy
-
-
-def bilinear_sample_rgb_u8(rgb_img: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    h, w, _ = rgb_img.shape
-    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
-    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
-    x0 = np.floor(xc).astype(np.int32)
-    y0 = np.floor(yc).astype(np.int32)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    wx = (xc - x0).astype(np.float32)
-    wy = (yc - y0).astype(np.float32)
-    w00 = (1.0 - wx) * (1.0 - wy)
-    w01 = wx * (1.0 - wy)
-    w10 = (1.0 - wx) * wy
-    w11 = wx * wy
-    out = np.empty(xs.shape + (3,), dtype=np.uint8)
-    for c in range(3):
-        ch = rgb_img[..., c]
-        val = (
-            ch[y0, x0].astype(np.float32) * w00
-            + ch[y0, x1].astype(np.float32) * w01
-            + ch[y1, x0].astype(np.float32) * w10
-            + ch[y1, x1].astype(np.float32) * w11
-        )
-        out[..., c] = np.clip(np.rint(val), 0, 255).astype(np.uint8)
-    return out
-
-
-def map_ply_grid_to_dng(
-    col: np.ndarray,
-    row: np.ndarray,
-    flow_dx: np.ndarray,
-    flow_dy: np.ndarray,
-    H_ply_to_dng: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Exact same mapping as step3_finalize_and_map.py:
-       (col, row) -> +(flow_dx, flow_dy) -> H_ply_to_dng -> (dng_x, dng_y)
-    """
-    dxf = bilinear_sample_f32(flow_dx, col, row)
-    dyf = bilinear_sample_f32(flow_dy, col, row)
-    col_s = col.astype(np.float64) + dxf.astype(np.float64)
-    row_s = row.astype(np.float64) + dyf.astype(np.float64)
-
-    H = H_ply_to_dng
-    hx = H[0, 0] * col_s + H[0, 1] * row_s + H[0, 2]
-    hy = H[1, 0] * col_s + H[1, 1] * row_s + H[1, 2]
-    hw = H[2, 0] * col_s + H[2, 1] * row_s + H[2, 2]
-    dng_x = hx / hw
-    dng_y = hy / hw
-    return dng_x, dng_y
-
-
 def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 4) -> np.ndarray:
     """Fill pixels outside mask (within radius_px) with nearest valid pixel color to prevent dark seams."""
     out = img.copy()
@@ -220,39 +154,11 @@ def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w:
     return N_high, closed_mask
 
 
-def compute_upright_rotation_2d(H_ply_to_dng: np.ndarray, cx: float, cy: float) -> tuple[np.ndarray, float]:
-    """Compute exact 2D proper rotation R (det=+1) mapping local PLY (u, v) to upright DNG (right, up)."""
-    eps = 1.0
-    def proj(x, y):
-        hx = H_ply_to_dng[0, 0] * x + H_ply_to_dng[0, 1] * y + H_ply_to_dng[0, 2]
-        hy = H_ply_to_dng[1, 0] * x + H_ply_to_dng[1, 1] * y + H_ply_to_dng[1, 2]
-        hw = H_ply_to_dng[2, 0] * x + H_ply_to_dng[2, 1] * y + H_ply_to_dng[2, 2]
-        return np.array([hx / hw, hy / hw], dtype=np.float64)
-
-    # dcol=+1 -> +u; drow=-1 -> +v
-    d_dng_du = (proj(cx + eps, cy) - proj(cx - eps, cy)) / (2.0 * eps)
-    d_dng_dv = (proj(cx, cy - eps) - proj(cx, cy + eps)) / (2.0 * eps)
-
-    # Convert DNG (x right, y down) -> upright (X right, Y up = -y)
-    M = np.array([
-        [d_dng_du[0], d_dng_dv[0]],
-        [-d_dng_du[1], -d_dng_dv[1]],
-    ], dtype=np.float64)
-
-    U, _, Vt = np.linalg.svd(M)
-    R = U @ Vt
-    if np.linalg.det(R) < 0:
-        U[:, -1] *= -1.0
-        R = U @ Vt
-
-    angle_deg = float(np.degrees(np.arctan2(R[1, 0], R[0, 0])))
-    return R, angle_deg
-
-
 def main() -> None:
     p = argparse.ArgumentParser(description="Step 5a: Build high-res PBR textures and regular mesh for GLB")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
+    p.add_argument("--textures-only", action="store_true")
     args = p.parse_args()
 
     ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
@@ -265,7 +171,7 @@ def main() -> None:
     frame_npz = np.load(ap.ply_frame)
     frame = {k: frame_npz[k] for k in frame_npz.files}
     maps = np.load(ap.ply_maps)
-    al = np.load(ap.alignment_result, allow_pickle=True)
+    al = np.load(ap.alignment_result)
 
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
     flow_dx = al["flow_dx"].astype(np.float32)
@@ -286,7 +192,8 @@ def main() -> None:
     u_min = float(frame["u_min"])
     v_max = float(frame["v_max"])
     mm_per_px = float(frame["mm_per_px"])
-    assert H_p == int(frame["grid_h"]) and W_p == int(frame["grid_w"])
+    if not (H_p == int(frame['grid_h']) and W_p == int(frame['grid_w'])):
+        raise ValueError('Unexpected shape for input data')
     print(f"[Load] PLY grid={W_p}x{H_p}, DNG={W_d}x{H_d}, mm/px={mm_per_px}", flush=True)
 
     # 2. Build high-res albedo.png with exact pixel-center alignment to 1x textures
@@ -344,6 +251,9 @@ def main() -> None:
     )
 
     # 4. Build clean regular triangle mesh (step=4, smooth folds preserved)
+    if args.textures_only:
+        return
+
     t_m = time.perf_counter()
     h_smooth = norm_gaussian_filter(height_map, valid_mask.astype(np.float32), sigma=HEIGHT_PRE_SIGMA_PX)
     h_smooth[~valid_mask] = 0.0
