@@ -21,11 +21,12 @@ SAMPLE_COUNT = 250_000
 CHUNK_SIZE = 2_000_000
 
 # Band-pass scales (tuned to suppress ~15-25mm cloth folds & 1px scan speckle while preserving 0.2-3mm embroidery relief)
-SIGMA_HEIGHT_MM = 2.0    # ~13.3 px high-pass cutoff for height relief
+SIGMA_HEIGHT_MM = 2.0  # ~13.3 px high-pass cutoff for height relief
 SIGMA_HEIGHT_CHECK_MM = 3.0
 SIGMA_HEIGHT_WIDE_MM = 5.0
-SIGMA_NORMAL_MM = 2.0    # ~13.3 px high-pass cutoff for local normals
-ERODE_MM = 2.0           # ~13 px inward margin to avoid cloth-edge artifacts
+SIGMA_NORMAL_MM = 2.0  # ~13.3 px high-pass cutoff for local normals
+ERODE_MM = 2.0  # ~13 px inward margin to avoid cloth-edge artifacts
+
 
 def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> np.ndarray:
     num = gaussian_filter(arr * mask_f, sigma=sigma, mode="nearest")
@@ -47,9 +48,13 @@ def robust_norm(arr: np.ndarray, mask: np.ndarray, lo_p: float, hi_p: float) -> 
 
 def main():
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    p = argparse.ArgumentParser(description="Step 2: Build PLY canonical local frame and relief feature maps")
+
+    p = argparse.ArgumentParser(
+        description="Step 2: Build PLY canonical local frame and relief feature maps"
+    )
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
     add_projection_options(p)
@@ -67,7 +72,9 @@ def main():
     n_verts, v_dtype, data_offset = vertex_layout(ply_path)
     verts = np.memmap(ply_path, dtype=v_dtype, mode="r", offset=data_offset, shape=(n_verts,))
     t_map = time.perf_counter()
-    print(f"PLY vertices={n_verts:,}, dtype_size={v_dtype.itemsize}B, data_offset={data_offset} ({t_map - t0:.2f}s)")
+    print(
+        f"PLY vertices={n_verts:,}, dtype_size={v_dtype.itemsize}B, data_offset={data_offset} ({t_map - t0:.2f}s)"
+    )
 
     # 2. Sampled PCA for canonical right-handed local frame
     step = max(1, n_verts // SAMPLE_COUNT)
@@ -80,10 +87,14 @@ def main():
     n_mean = n_s.mean(axis=0)
     det = float(np.linalg.det(basis))
     t_pca = time.perf_counter()
-    print(f"PCA origin={np.round(origin, 4)}, eigvals={np.round(eigvals, 2)}, det={det:.6f} ({t_pca - t_map:.2f}s)")
+    print(
+        f"PCA origin={np.round(origin, 4)}, eigvals={np.round(eigvals, 2)}, det={det:.6f} ({t_pca - t_map:.2f}s)"
+    )
     print(f"  PC1={np.round(pc1, 6)}")
     print(f"  PC2={np.round(pc2, 6)}")
-    print(f"  PC3={np.round(pc3, 6)}  dot(PC3, mean_n)={np.dot(pc3, n_mean / np.linalg.norm(n_mean)):.4f}")
+    print(
+        f"  PC3={np.round(pc3, 6)}  dot(PC3, mean_n)={np.dot(pc3, n_mean / np.linalg.norm(n_mean)):.4f}"
+    )
 
     # 3. Pass 1: exact (u, v, w) bounds across all vertices
     basis_f32 = basis.astype(np.float32)
@@ -111,9 +122,11 @@ def main():
     grid_h = int(np.ceil((v_max - v_min) / MM_PER_PX)) + 1
     n_pix = grid_h * grid_w
     t_bnds = time.perf_counter()
-    print(f"Bounds u=[{u_min:.3f}, {u_max:.3f}] ({u_max-u_min:.2f} mm), "
-          f"v=[{v_min:.3f}, {v_max:.3f}] ({v_max-v_min:.2f} mm), "
-          f"w=[{w_min:.3f}, {w_max:.3f}] ({w_max-w_min:.2f} mm)")
+    print(
+        f"Bounds u=[{u_min:.3f}, {u_max:.3f}] ({u_max - u_min:.2f} mm), "
+        f"v=[{v_min:.3f}, {v_max:.3f}] ({v_max - v_min:.2f} mm), "
+        f"w=[{w_min:.3f}, {w_max:.3f}] ({w_max - w_min:.2f} mm)"
+    )
     print(f"Grid: {grid_w} x {grid_h} (W x H) at {MM_PER_PX} mm/px ({t_bnds - t_pca:.2f}s)")
 
     # 4. Pass 2: project all vertices and accumulate height + local normals
@@ -163,10 +176,10 @@ def main():
 
     inv_cnt = np.zeros((grid_h, grid_w), dtype=np.float64)
     inv_cnt[raw_valid] = 1.0 / count[raw_valid]
-    height_map[raw_valid] = (sum_w.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid])
-    nu_map[raw_valid] = (sum_nu.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid])
-    nv_map[raw_valid] = (sum_nv.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid])
-    nw_map[raw_valid] = (sum_nw.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid])
+    height_map[raw_valid] = sum_w.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid]
+    nu_map[raw_valid] = sum_nu.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid]
+    nv_map[raw_valid] = sum_nv.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid]
+    nw_map[raw_valid] = sum_nw.reshape(grid_h, grid_w)[raw_valid] * inv_cnt[raw_valid]
 
     # Lightweight fill for isolated 1-2 px interior holes
     closed_mask = binary_closing(raw_valid, structure=np.ones((5, 5), dtype=bool))
@@ -179,23 +192,25 @@ def main():
             arr[hole_mask] = filled[hole_mask]
 
     valid_mask = closed_mask
-    n_len = np.sqrt(nu_map ** 2 + nv_map ** 2 + nw_map ** 2)
+    n_len = np.sqrt(nu_map**2 + nv_map**2 + nw_map**2)
     good_n = valid_mask & (n_len > 1e-6)
     nu_map[good_n] /= n_len[good_n]
     nv_map[good_n] /= n_len[good_n]
     nw_map[good_n] /= n_len[good_n]
 
     t_proj = time.perf_counter()
-    print(f"Projection done ({t_proj - t_bnds:.2f}s): raw_valid={raw_valid_n:,} ({100*raw_valid_n/n_pix:.1f}%), "
-          f"mean_verts/px={mean_v_per_px:.2f}, filled_holes={hole_n:,}")
+    print(
+        f"Projection done ({t_proj - t_bnds:.2f}s): raw_valid={raw_valid_n:,} ({100 * raw_valid_n / n_pix:.1f}%), "
+        f"mean_verts/px={mean_v_per_px:.2f}, filled_holes={hole_n:,}"
+    )
 
     # 5. Band-pass wrinkle removal + embroidery relief feature extraction
     mask_f = valid_mask.astype(np.float32)
-    sigma_pre = SIGMA_PRE_MM / MM_PER_PX        # 1.0 px
-    sigma_h = SIGMA_HEIGHT_MM / MM_PER_PX       # 13.3 px (2.0 mm)
+    sigma_pre = SIGMA_PRE_MM / MM_PER_PX  # 1.0 px
+    sigma_h = SIGMA_HEIGHT_MM / MM_PER_PX  # 13.3 px (2.0 mm)
     sigma_h_3 = SIGMA_HEIGHT_CHECK_MM / MM_PER_PX
     sigma_h_5 = SIGMA_HEIGHT_WIDE_MM / MM_PER_PX
-    sigma_n = SIGMA_NORMAL_MM / MM_PER_PX       # 13.3 px (2.0 mm)
+    sigma_n = SIGMA_NORMAL_MM / MM_PER_PX  # 13.3 px (2.0 mm)
 
     # Multi-scale height high-pass diagnostics
     h_pre = norm_gaussian_filter(height_map, mask_f, sigma=sigma_pre)
@@ -212,19 +227,23 @@ def main():
 
     # Erode valid_mask inward by ~2 mm (13 px) to suppress cloth-edge artifacts
     erode_px = max(1, int(round(ERODE_MM / MM_PER_PX)))
-    y_e, x_e = np.ogrid[-erode_px:erode_px + 1, -erode_px:erode_px + 1]
+    y_e, x_e = np.ogrid[-erode_px : erode_px + 1, -erode_px : erode_px + 1]
     disk = (x_e * x_e + y_e * y_e) <= erode_px * erode_px
     inner_mask = binary_erosion(valid_mask, structure=disk)
 
     def stats(name, arr, m):
         vals = arr[m]
         p = np.percentile(vals, [0.5, 5, 50, 95, 99, 99.5])
-        print(f"  {name}: min={vals.min():.4f}, max={vals.max():.4f}, std={vals.std():.4f}, "
-              f"p[0.5,5,50,95,99,99.5]={np.round(p, 4)}")
+        print(
+            f"  {name}: min={vals.min():.4f}, max={vals.max():.4f}, std={vals.std():.4f}, "
+            f"p[0.5,5,50,95,99,99.5]={np.round(p, 4)}"
+        )
 
-    print(f"Band-pass sigmas: pre={sigma_pre:.1f}px ({SIGMA_PRE_MM}mm), "
-          f"h_main={sigma_h:.1f}px ({SIGMA_HEIGHT_MM}mm), n_hf={sigma_n:.1f}px ({SIGMA_NORMAL_MM}mm), "
-          f"erode={erode_px}px ({ERODE_MM}mm)")
+    print(
+        f"Band-pass sigmas: pre={sigma_pre:.1f}px ({SIGMA_PRE_MM}mm), "
+        f"h_main={sigma_h:.1f}px ({SIGMA_HEIGHT_MM}mm), n_hf={sigma_n:.1f}px ({SIGMA_NORMAL_MM}mm), "
+        f"erode={erode_px}px ({ERODE_MM}mm)"
+    )
     stats("height_map(valid)", height_map, valid_mask)
     stats("height_hp_2mm(inner)", height_hp, inner_mask)
     stats("height_hp_3mm(inner)", h_hp_3, inner_mask)
@@ -284,8 +303,22 @@ def main():
 
     panels = [
         (axes[0], h_vis, "viridis", h_lo, h_hi, "1. Raw height_map (mm)"),
-        (axes[1], hp_vis, "RdBu_r", -hp_abs, hp_abs, f"2. height_hp ({SIGMA_PRE_MM:.2f}-{SIGMA_HEIGHT_MM:.1f}mm)"),
-        (axes[2], nhf_vis, "inferno", 0.0, nhf_hi, f"3. normal_hf ({SIGMA_PRE_MM:.2f}-{SIGMA_NORMAL_MM:.1f}mm)"),
+        (
+            axes[1],
+            hp_vis,
+            "RdBu_r",
+            -hp_abs,
+            hp_abs,
+            f"2. height_hp ({SIGMA_PRE_MM:.2f}-{SIGMA_HEIGHT_MM:.1f}mm)",
+        ),
+        (
+            axes[2],
+            nhf_vis,
+            "inferno",
+            0.0,
+            nhf_hi,
+            f"3. normal_hf ({SIGMA_PRE_MM:.2f}-{SIGMA_NORMAL_MM:.1f}mm)",
+        ),
         (axes[3], feat_vis, "gray", 0.0, 1.0, "4. ply_feat (combined [0,1])"),
     ]
     for ax, img, cmap_name, vmin, vmax, title in panels:
@@ -303,12 +336,13 @@ def main():
     plt.close(fig)
 
     t_end = time.perf_counter()
-    print(f"Saved: {frame_path.name} ({frame_path.stat().st_size:,} B), "
-          f"{maps_path.name} ({maps_path.stat().st_size:,} B), "
-          f"{vis_path.name} ({vis_path.stat().st_size:,} B)")
+    print(
+        f"Saved: {frame_path.name} ({frame_path.stat().st_size:,} B), "
+        f"{maps_path.name} ({maps_path.stat().st_size:,} B), "
+        f"{vis_path.name} ({vis_path.stat().st_size:,} B)"
+    )
     print(f"TOTAL_ELAPSED: {t_end - t0:.2f}s")
 
 
 if __name__ == "__main__":
     main()
-

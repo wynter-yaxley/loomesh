@@ -87,8 +87,7 @@ def _read_dng_tags(path: Path) -> dict:
             elif typ in (5, 10):
                 pairs = struct.unpack(endian + fmt * cnt, raw)
                 tags[tag] = [
-                    pairs[j] / pairs[j + 1] if pairs[j + 1] else 0.0
-                    for j in range(0, len(pairs), 2)
+                    pairs[j] / pairs[j + 1] if pairs[j + 1] else 0.0 for j in range(0, len(pairs), 2)
                 ]
             else:
                 vals = list(struct.unpack(endian + fmt * cnt, raw))
@@ -124,9 +123,7 @@ def _parse_gain_maps(op2_bytes: bytes | None) -> list[dict]:
         ) = struct.unpack_from(">IIIIIIIIII", body, 0)
         sp_v, sp_h, orig_v, orig_h = struct.unpack_from(">dddd", body, 40)
         map_planes = struct.unpack_from(">I", body, 72)[0]
-        gains = np.frombuffer(body[76:], dtype=">f4").reshape(
-            map_pts_v, map_pts_h, map_planes
-        )
+        gains = np.frombuffer(body[76:], dtype=">f4").reshape(map_pts_v, map_pts_h, map_planes)
         maps.append(
             {
                 "top": top,
@@ -174,7 +171,7 @@ def _apply_gain_maps(raw_f: np.ndarray, maps: list[dict]) -> None:
             borderMode=cv2.BORDER_REPLICATE,
         )
         if not (gain_plane.shape == (sub_h, sub_w)):
-            raise ValueError('Unexpected shape for input data')
+            raise ValueError("Unexpected shape for input data")
         raw_f[top:bottom:rp, left:right:cp] *= gain_plane
 
 
@@ -197,7 +194,9 @@ def _verify_bayer_code_rggb() -> int:
             # Prefer edge-aware if available
             ea_name = name + "_EA"
             if hasattr(cv2, ea_name):
-                print(f"[check] Verified RGGB OpenCV code: {ea_name} (test RGB={r_m:.0f},{g_m:.0f},{b_m:.0f})")
+                print(
+                    f"[check] Verified RGGB OpenCV code: {ea_name} (test RGB={r_m:.0f},{g_m:.0f},{b_m:.0f})"
+                )
                 return getattr(cv2, ea_name)
             print(f"[check] Verified RGGB OpenCV code: {name} (test RGB={r_m:.0f},{g_m:.0f},{b_m:.0f})")
             return code
@@ -267,12 +266,7 @@ def _estimate_white_bg_field(lin_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarra
     xn = xx / sw * 2.0 - 1.0
     yn = yy / sh * 2.0 - 1.0
     field_small = (
-        coef[0]
-        + coef[1] * xn
-        + coef[2] * yn
-        + coef[3] * xn**2
-        + coef[4] * xn * yn
-        + coef[5] * yn**2
+        coef[0] + coef[1] * xn + coef[2] * yn + coef[3] * xn**2 + coef[4] * xn * yn + coef[5] * yn**2
     )
     field_small = np.clip(field_small, np.median(field_small) * 0.45, None)
     field = cv2.resize(field_small.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
@@ -313,14 +307,11 @@ def _color_stats(srgb_u8: np.ndarray) -> dict:
         "white_center_median_rgb": _med_rgb(center_white),
         "white_corner_median_rgb": _med_rgb(corner_white),
         "white_global_p10_p90_gray": [
-            round(float(x), 1)
-            for x in np.percentile(srgb_u8[white_mask].mean(axis=1), [10, 90])
+            round(float(x), 1) for x in np.percentile(srgb_u8[white_mask].mean(axis=1), [10, 90])
         ]
         if white_mask.sum()
         else [0.0, 0.0],
-        "white_global_lab_median": [
-            round(float(x), 2) for x in np.median(lab[white_mask], axis=0)
-        ]
+        "white_global_lab_median": [round(float(x), 2) for x in np.median(lab[white_mask], axis=0)]
         if white_mask.sum()
         else [0.0, 0.0, 0.0],
         "thread_pixel_frac": round(float(thread_mask.mean()), 4),
@@ -448,7 +439,9 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     # Crop to DefaultCrop and downsample cleanly to half resolution
     rgb_crop = rgb_full_u16[crop_y : crop_y + crop_h, crop_x : crop_x + crop_w]
     out_w, out_h = crop_w // DOWNSAMPLE, crop_h // DOWNSAMPLE
-    rgb_half = cv2.resize(rgb_crop, (out_w, out_h), interpolation=cv2.INTER_AREA).astype(np.float32) / scale_u16
+    rgb_half = (
+        cv2.resize(rgb_crop, (out_w, out_h), interpolation=cv2.INTER_AREA).astype(np.float32) / scale_u16
+    )
 
     # Camera WB -> ForwardMatrix1 (XYZ D50) -> Bradford (XYZ D65) -> linear sRGB
     wb_gains = (1.0 / as_shot).astype(np.float32)
@@ -461,12 +454,18 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     cy, cx = out_h // 2, out_w // 2
     by, bx = int(out_h * 0.14), int(out_w * 0.14)
     c_med = float(np.median(lum_raw[cy - 200 : cy + 200, cx - 200 : cx + 200]))
-    corner_med = float(np.median(np.concatenate([
-        lum_raw[:by, :bx].ravel(),
-        lum_raw[:by, -bx:].ravel(),
-        lum_raw[-by:, :bx].ravel(),
-        lum_raw[-by:, -bx:].ravel(),
-    ])))
+    corner_med = float(
+        np.median(
+            np.concatenate(
+                [
+                    lum_raw[:by, :bx].ravel(),
+                    lum_raw[:by, -bx:].ravel(),
+                    lum_raw[-by:, :bx].ravel(),
+                    lum_raw[-by:, -bx:].ravel(),
+                ]
+            )
+        )
+    )
     ratio_after_gm = corner_med / max(c_med, 1e-6)
     print(f"[decode] After GainMap corner/center lum ratio = {ratio_after_gm:.3f}")
 
@@ -489,9 +488,15 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     mx = lin_rgb.max(axis=2)
     mn = lin_rgb.min(axis=2)
     sat = (mx - mn) / np.maximum(mx, 1e-4)
-    white_m = (sat < 0.14) & (lum_flat > np.percentile(lum_flat, 25)) & (lum_flat < np.percentile(lum_flat, 97))
+    white_m = (
+        (sat < 0.14)
+        & (lum_flat > np.percentile(lum_flat, 25))
+        & (lum_flat < np.percentile(lum_flat, 97))
+    )
     white_med_rgb = np.median(lin_rgb[white_m], axis=0)
-    white_med_lum = float(0.2126 * white_med_rgb[0] + 0.7152 * white_med_rgb[1] + 0.0722 * white_med_rgb[2])
+    white_med_lum = float(
+        0.2126 * white_med_rgb[0] + 0.7152 * white_med_rgb[1] + 0.0722 * white_med_rgb[2]
+    )
     target_lin = ((228.0 / 255.0 + 0.055) / 1.055) ** 2.4  # ~0.776
     exp_gain = target_lin / max(white_med_lum, 1e-4)
     lin_rgb *= exp_gain
@@ -548,7 +553,7 @@ def _extract_panel_feature(srgb_u8: np.ndarray, lab: np.ndarray) -> tuple[np.nda
         return None
 
     # Fill holes so the embroidery motif inside the tinted panel is included in the panel ROI
-    panel_raw = (labels == best_cid)
+    panel_raw = labels == best_cid
     panel_filled = binary_fill_holes(panel_raw).astype(np.uint8)
 
     # Verify this really is an inner panel surrounded by brighter/neutral outer cloth
@@ -605,7 +610,8 @@ def _extract_panel_feature(srgb_u8: np.ndarray, lab: np.ndarray) -> tuple[np.nda
 
     # Soft support slightly dilated around kept embroidery elements so edges stay crisp & smooth
     soft_support = cv2.GaussianBlur(
-        cv2.dilate(kept_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))).astype(np.float32) / 255.0,
+        cv2.dilate(kept_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))).astype(np.float32)
+        / 255.0,
         (0, 0),
         1.5,
     )
@@ -665,7 +671,9 @@ def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
     # bare white fabric, T-marks and Job Name text all have C < 5)
     color_seed = (chroma > 8.5).astype(np.uint8)
     # Remove tiny noise specks
-    color_seed = cv2.morphologyEx(color_seed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    color_seed = cv2.morphologyEx(
+        color_seed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    )
 
     # Keep only significant chromatic components (flowers, buds, leaves)
     num_cc, labels, cc_stats, _ = cv2.connectedComponentsWithStats(color_seed, connectivity=8)
@@ -733,7 +741,9 @@ def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
     # Bare fabric & hoop shadow: dd p90 <= 3.1, L p10 >= 88.8; stems/leaves sit well beyond that
     stem_raw = ((dark_delta > 8.5) & (L < 83.0) & (roi_mask > 0)).astype(np.uint8)
     # Remove tiny lint/noise specks
-    stem_raw = cv2.morphologyEx(stem_raw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    stem_raw = cv2.morphologyEx(
+        stem_raw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    )
 
     # Keep dark components that are either substantial (>=140 px) OR touch/lie near the chromatic mask
     near_color = cv2.dilate(main_color, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41)))
@@ -768,7 +778,10 @@ def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
     stem_resp = np.clip((dark_delta - 6.0) / 22.0, 0.0, 1.0)
     # Weight strictly to valid embroidery zone + soft edge dilation around kept structures
     soft_support = cv2.GaussianBlur(
-        cv2.dilate(combined_bin & valid_zone, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))).astype(np.float32) / 255.0,
+        cv2.dilate(
+            combined_bin & valid_zone, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        ).astype(np.float32)
+        / 255.0,
         (0, 0),
         2.0,
     )
@@ -796,7 +809,9 @@ def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
         "feat_strong_frac_gt_05": round(float((feat > 0.5).mean()), 4),
         "outer_corner_max": round(corner_max, 5),
         "bottom_right_text_zone_max": round(text_zone_max, 5),
-        "stem_only_frac": round(float(((stem_keep > 0) & (main_color == 0) & (valid_zone > 0)).mean()), 5),
+        "stem_only_frac": round(
+            float(((stem_keep > 0) & (main_color == 0) & (valid_zone > 0)).mean()), 5
+        ),
     }
     return feat, info
 
@@ -829,12 +844,28 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     cy0 = max(0, min(h - ch, cy - ch // 2))
 
     # Show crop box in overview
-    cv2.rectangle(left, (int(cx0 * sx), int(cy0 * sy)), (int((cx0 + cw) * sx), int((cy0 + ch) * sy)), (0, 220, 255), 2)
-    cv2.rectangle(right, (int(cx0 * sx), int(cy0 * sy)), (int((cx0 + cw) * sx), int((cy0 + ch) * sy)), (0, 220, 255), 2)
+    cv2.rectangle(
+        left,
+        (int(cx0 * sx), int(cy0 * sy)),
+        (int((cx0 + cw) * sx), int((cy0 + ch) * sy)),
+        (0, 220, 255),
+        2,
+    )
+    cv2.rectangle(
+        right,
+        (int(cx0 * sx), int(cy0 * sy)),
+        (int((cx0 + cw) * sx), int((cy0 + ch) * sy)),
+        (0, 220, 255),
+        2,
+    )
 
     crop_h = 420
-    crop_left = cv2.resize(srgb_u8[cy0 : cy0 + ch, cx0 : cx0 + cw], (panel_w, crop_h), interpolation=cv2.INTER_AREA)
-    crop_feat = cv2.resize(feat_u8[cy0 : cy0 + ch, cx0 : cx0 + cw], (panel_w, crop_h), interpolation=cv2.INTER_AREA)
+    crop_left = cv2.resize(
+        srgb_u8[cy0 : cy0 + ch, cx0 : cx0 + cw], (panel_w, crop_h), interpolation=cv2.INTER_AREA
+    )
+    crop_feat = cv2.resize(
+        feat_u8[cy0 : cy0 + ch, cx0 : cx0 + cw], (panel_w, crop_h), interpolation=cv2.INTER_AREA
+    )
     crop_right = np.repeat(crop_feat[:, :, None], 3, axis=2)
 
     # Bottom strip: check lower-left detail (for panel mode) or top arch stem (for white-cloth mode)
@@ -855,7 +886,9 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
         mid_label_l = "Zoom crop: sRGB (flower & sage leaf)"
         mid_label_r = "Zoom crop: dng_feat (grayscale)"
     cv2.rectangle(left, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2)
-    cv2.rectangle(right, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2)
+    cv2.rectangle(
+        right, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2
+    )
     stem_h = 300
     stem_left = cv2.resize(srgb_u8[ty0:ty1, tx0:tx1], (panel_w, stem_h), interpolation=cv2.INTER_AREA)
     stem_feat = cv2.resize(feat_u8[ty0:ty1, tx0:tx1], (panel_w, stem_h), interpolation=cv2.INTER_AREA)
@@ -884,7 +917,9 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Step 1: Decode DNG to flat-field sRGB and extract feature map")
+    p = argparse.ArgumentParser(
+        description="Step 1: Decode DNG to flat-field sRGB and extract feature map"
+    )
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--dng", type=Path, default=None, help="Optional override for input DNG file")
     args = p.parse_args()

@@ -35,7 +35,6 @@ except ImportError:
     from paths import ArtifactPaths
 
 
-
 # 1.5x matches effective DNG density (~1.30 DNG px / PLY px) without bloated GLB size
 ALBEDO_SCALE = 1.5
 MESH_STEP = 4
@@ -45,6 +44,7 @@ HEIGHT_PRE_SIGMA_PX = 1.0  # remove 1px speckle (0.15 mm), preserve all folds & 
 ROUGH_CLOTH = 0.88
 ROUGH_SILK = 0.48
 ROUGH_SMOOTH_SIGMA_PX = 0.8
+
 
 def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> np.ndarray:
     num = gaussian_filter(arr * mask_f, sigma=sigma, mode="nearest")
@@ -67,7 +67,9 @@ def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 
     return out
 
 
-def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w: int) -> tuple[np.ndarray, np.ndarray]:
+def aggregate_high_res_normals(
+    PLY_PATH: Path, frame: dict, grid_h: int, grid_w: int
+) -> tuple[np.ndarray, np.ndarray]:
     """Aggregate full 9M-vertex normals from the raw PLY scan onto PLY local (u, v, w) grid."""
     t0 = time.perf_counter()
     n_verts, v_dtype, data_offset = vertex_layout(PLY_PATH)
@@ -129,7 +131,7 @@ def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w:
             filled = norm_gaussian_filter(arr, raw_mask_f, sigma=1.2)
             arr[hole_mask] = filled[hole_mask]
 
-    n_len = np.sqrt(nu_map ** 2 + nv_map ** 2 + nw_map ** 2)
+    n_len = np.sqrt(nu_map**2 + nv_map**2 + nw_map**2)
     good = closed_mask & (n_len > 1e-6)
     nu_map[good] /= n_len[good]
     nv_map[good] /= n_len[good]
@@ -147,7 +149,7 @@ def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w:
     N_high = np.stack([nu_map, nv_map, nw_map], axis=-1)
     N_high[~good] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
     print(
-        f"[Normals] Aggregated {n_verts:,} verts in {time.perf_counter()-t0:.2f}s | "
+        f"[Normals] Aggregated {n_verts:,} verts in {time.perf_counter() - t0:.2f}s | "
         f"raw_valid={int(raw_valid.sum()):,}, filled_holes={int(hole_mask.sum()):,}, mean_nw={mean_nw:.4f}",
         flush=True,
     )
@@ -155,7 +157,9 @@ def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Step 5a: Build high-res PBR textures and regular mesh for GLB")
+    p = argparse.ArgumentParser(
+        description="Step 5a: Build high-res PBR textures and regular mesh for GLB"
+    )
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
     p.add_argument("--textures-only", action="store_true")
@@ -192,8 +196,8 @@ def main() -> None:
     u_min = float(frame["u_min"])
     v_max = float(frame["v_max"])
     mm_per_px = float(frame["mm_per_px"])
-    if not (H_p == int(frame['grid_h']) and W_p == int(frame['grid_w'])):
-        raise ValueError('Unexpected shape for input data')
+    if not (H_p == int(frame["grid_h"]) and W_p == int(frame["grid_w"])):
+        raise ValueError("Unexpected shape for input data")
     print(f"[Load] PLY grid={W_p}x{H_p}, DNG={W_d}x{H_d}, mm/px={mm_per_px}", flush=True)
 
     # 2. Build high-res albedo.png with exact pixel-center alignment to 1x textures
@@ -213,13 +217,17 @@ def main() -> None:
     albedo_rgb = bilinear_sample_rgb_u8(dng_rgb, dng_x_a, dng_y_a)
 
     # Dilate valid cloth edge 6 px outward on supersampled albedo to eliminate seam bleeding
-    valid_hr = cv2.resize(valid_mask.astype(np.uint8), (W_a, H_a), interpolation=cv2.INTER_NEAREST).astype(bool)
+    valid_hr = cv2.resize(
+        valid_mask.astype(np.uint8), (W_a, H_a), interpolation=cv2.INTER_NEAREST
+    ).astype(bool)
     albedo_rgb = dilate_outside_mask_rgb(albedo_rgb, valid_hr, radius_px=6)
 
     albedo_path = ap.albedo_png
-    cv2.imwrite(str(albedo_path), cv2.cvtColor(albedo_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6])
+    cv2.imwrite(
+        str(albedo_path), cv2.cvtColor(albedo_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]
+    )
     print(
-        f"[Albedo] {W_a}x{H_a} saved ({albedo_path.stat().st_size:,} B, {time.perf_counter()-t_alb:.2f}s) | "
+        f"[Albedo] {W_a}x{H_a} saved ({albedo_path.stat().st_size:,} B, {time.perf_counter() - t_alb:.2f}s) | "
         f"OOB_in_valid={int((oob_a & valid_hr).sum()):,}, mean_RGB={np.round(albedo_rgb[valid_hr].mean(axis=0), 1).tolist()}",
         flush=True,
     )
@@ -240,11 +248,13 @@ def main() -> None:
     mr_rgb = np.zeros((H_p, W_p, 3), dtype=np.uint8)
     mr_rgb[..., 1] = rough_u8
     rough_path = ap.roughness_png
-    cv2.imwrite(str(rough_path), cv2.cvtColor(mr_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6])
+    cv2.imwrite(
+        str(rough_path), cv2.cvtColor(mr_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]
+    )
     emb_m = valid_mask & (feat_w > 0.55)
     cloth_m = valid_mask & (feat_w < 0.05)
     print(
-        f"[Roughness] {W_p}x{H_p} saved ({rough_path.stat().st_size:,} B, {time.perf_counter()-t_r:.2f}s) | "
+        f"[Roughness] {W_p}x{H_p} saved ({rough_path.stat().st_size:,} B, {time.perf_counter() - t_r:.2f}s) | "
         f"cloth_mean={rough_f[cloth_m].mean():.3f} (n={int(cloth_m.sum()):,}), "
         f"emb_mean={rough_f[emb_m].mean():.3f} (n={int(emb_m.sum()):,})",
         flush=True,
@@ -272,12 +282,7 @@ def main() -> None:
     # q00=(i,j), q10=(i+1,j) [-v], q11=(i+1,j+1) [+u,-v], q01=(i,j+1) [+u]
     # tri1: (q00, q10, q11) -> (0,-s) x (s,-s) = (0,0,+s^2) [+w]
     # tri2: (q00, q11, q01) -> (s,-s) x (s,0)  = (0,0,+s^2) [+w]
-    q_ok = (
-        valid_s[:-1, :-1]
-        & valid_s[1:, :-1]
-        & valid_s[1:, 1:]
-        & valid_s[:-1, 1:]
-    )
+    q_ok = valid_s[:-1, :-1] & valid_s[1:, :-1] & valid_s[1:, 1:] & valid_s[:-1, 1:]
     qi, qj = np.nonzero(q_ok)
     idx_grid = np.arange(gh * gw, dtype=np.int32).reshape(gh, gw)
     q00 = idx_grid[qi, qj]
@@ -332,7 +337,10 @@ def main() -> None:
     cx_emb = float(col_v.mean())
     cy_emb = float(row_v.mean())
     R2, angle_deg = compute_upright_rotation_2d(H_ply_to_dng, cx_emb, cy_emb)
-    print(f"[Orient] Proper XY rotation from H_ply_to_dng at ({cx_emb:.1f},{cy_emb:.1f}): {angle_deg:.3f} deg (det={np.linalg.det(R2):.6f})", flush=True)
+    print(
+        f"[Orient] Proper XY rotation from H_ply_to_dng at ({cx_emb:.1f},{cy_emb:.1f}): {angle_deg:.3f} deg (det={np.linalg.det(R2):.6f})",
+        flush=True,
+    )
 
     # Convert mm -> meters, center at origin
     xy_rot = (np.stack([u_v, v_v], axis=1) @ R2.T) / 1000.0
@@ -345,7 +353,7 @@ def main() -> None:
     bbox_max = verts_m.max(axis=0)
     bbox_size = bbox_max - bbox_min
     print(
-        f"[Mesh] Final verts={len(verts_m):,}, tris={len(faces):,} ({time.perf_counter()-t_m:.2f}s) | "
+        f"[Mesh] Final verts={len(verts_m):,}, tris={len(faces):,} ({time.perf_counter() - t_m:.2f}s) | "
         f"bbox_size_m=({bbox_size[0]:.4f}, {bbox_size[1]:.4f}, {bbox_size[2]:.4f})",
         flush=True,
     )
@@ -372,8 +380,12 @@ def main() -> None:
         p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
         return float(p[0] / p[2]), float(p[1] / p[2])
 
-    corners_p = np.array([dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)])
-    span_p = float(max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min()))
+    corners_p = np.array(
+        [dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)]
+    )
+    span_p = float(
+        max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min())
+    )
     half_roi = int(np.clip(round(0.28 * span_p), 180, 300))
 
     def roi_box_at(rx: float, ry: float) -> tuple[int, int, int, int]:
@@ -458,14 +470,19 @@ def main() -> None:
     ty[~n_safe] = 0.0
     tz[~n_safe] = 1.0
 
-    normal_rgb = np.stack([
-        np.clip(np.rint((tx * 0.5 + 0.5) * 255.0), 0, 255),
-        np.clip(np.rint((ty * 0.5 + 0.5) * 255.0), 0, 255),
-        np.clip(np.rint((tz * 0.5 + 0.5) * 255.0), 0, 255),
-    ], axis=-1).astype(np.uint8)
+    normal_rgb = np.stack(
+        [
+            np.clip(np.rint((tx * 0.5 + 0.5) * 255.0), 0, 255),
+            np.clip(np.rint((ty * 0.5 + 0.5) * 255.0), 0, 255),
+            np.clip(np.rint((tz * 0.5 + 0.5) * 255.0), 0, 255),
+        ],
+        axis=-1,
+    ).astype(np.uint8)
 
     normal_path = ap.normal_png
-    cv2.imwrite(str(normal_path), cv2.cvtColor(normal_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6])
+    cv2.imwrite(
+        str(normal_path), cv2.cvtColor(normal_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]
+    )
 
     # Self-check stats: flat white cloth vs embroidery
     cloth_n = inner_mask & n_safe & (feat_w < 0.05)
@@ -476,7 +493,7 @@ def main() -> None:
     emb_tilt_p95 = float(np.percentile(np.hypot(tx[emb_n], ty[emb_n]), 95))
     cloth_tilt_p95 = float(np.percentile(np.hypot(tx[cloth_n], ty[cloth_n]), 95))
     print(
-        f"[Normal] {W_p}x{H_p} saved ({normal_path.stat().st_size:,} B, {time.perf_counter()-t_n:.2f}s)\n"
+        f"[Normal] {W_p}x{H_p} saved ({normal_path.stat().st_size:,} B, {time.perf_counter() - t_n:.2f}s)\n"
         f"  cloth RGB mean={cloth_rgb_mean}, std={cloth_rgb_std}, tilt_p95={cloth_tilt_p95:.4f}\n"
         f"  emb   RGB std ={emb_rgb_std}, tilt_p95={emb_tilt_p95:.4f}",
         flush=True,
@@ -487,7 +504,9 @@ def main() -> None:
     mx0, my0, mx1, my1 = box_main
     dx0_b, dy0_b, dx1_b, dy1_b = box_detail
     zoom_flower = cv2.resize(normal_rgb[my0:my1, mx0:mx1], (600, 600), interpolation=cv2.INTER_NEAREST)
-    zoom_bud = cv2.resize(normal_rgb[dy0_b:dy1_b, dx0_b:dx1_b], (600, 600), interpolation=cv2.INTER_NEAREST)
+    zoom_bud = cv2.resize(
+        normal_rgb[dy0_b:dy1_b, dx0_b:dx1_b], (600, 600), interpolation=cv2.INTER_NEAREST
+    )
     prev_rot = cv2.rotate(prev_full, cv2.ROTATE_90_CLOCKWISE)
     zf_rot = cv2.rotate(zoom_flower, cv2.ROTATE_90_CLOCKWISE)
     zb_rot = cv2.rotate(zoom_bud, cv2.ROTATE_90_CLOCKWISE)
@@ -495,21 +514,46 @@ def main() -> None:
     panel_h = 900
     w_ov = int(round(prev_rot.shape[1] * panel_h / prev_rot.shape[0]))
     ov_r = cv2.resize(prev_rot, (w_ov, panel_h), interpolation=cv2.INTER_AREA)
-    z_col = np.vstack([
-        cv2.resize(zf_rot, (440, 440), interpolation=cv2.INTER_AREA),
-        np.full((20, 440, 3), 24, dtype=np.uint8),
-        cv2.resize(zb_rot, (440, 440), interpolation=cv2.INTER_AREA),
-    ])
+    z_col = np.vstack(
+        [
+            cv2.resize(zf_rot, (440, 440), interpolation=cv2.INTER_AREA),
+            np.full((20, 440, 3), 24, dtype=np.uint8),
+            cv2.resize(zb_rot, (440, 440), interpolation=cv2.INTER_AREA),
+        ]
+    )
     sheet = np.full((panel_h + 48, w_ov + 16 + 440, 3), 24, dtype=np.uint8)
     sheet[48:, :w_ov] = ov_r
-    sheet[48:, w_ov + 16:] = z_col
+    sheet[48:, w_ov + 16 :] = z_col
     cv2.putText(
         sheet,
         f"normal.png preview (rot90CW) | cloth={cloth_rgb_mean} std={cloth_rgb_std} | emb_tilt_p95={emb_tilt_p95:.3f}",
-        (14, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2, cv2.LINE_AA,
+        (14, 32),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.62,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA,
     )
-    cv2.putText(sheet, "Main motif (normal)", (w_ov + 26, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
-    cv2.putText(sheet, "Detail ROI (normal)", (w_ov + 26, 536), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(
+        sheet,
+        "Main motif (normal)",
+        (w_ov + 26, 76),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.56,
+        (255, 255, 255),
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        sheet,
+        "Detail ROI (normal)",
+        (w_ov + 26, 536),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.56,
+        (255, 255, 255),
+        1,
+        cv2.LINE_AA,
+    )
     prev_path = ap.glb_normal_preview
     cv2.imwrite(str(prev_path), cv2.cvtColor(sheet, cv2.COLOR_RGB2BGR))
 
@@ -541,7 +585,7 @@ def main() -> None:
         "elapsed_sec": round(time.perf_counter() - t0, 2),
     }
     ap.assets_meta.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"\nALL ASSETS DONE in {time.perf_counter()-t0:.2f}s", flush=True)
+    print(f"\nALL ASSETS DONE in {time.perf_counter() - t0:.2f}s", flush=True)
 
 
 if __name__ == "__main__":

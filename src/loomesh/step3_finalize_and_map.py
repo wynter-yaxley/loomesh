@@ -20,8 +20,11 @@ except ImportError:
     from contracts import PipelineConfig, add_rbf_options
     from paths import ArtifactPaths
 
+
 def main() -> None:
-    _parser = argparse.ArgumentParser(description="Step 3b: Finalize RBF alignment and map colors to full PLY")
+    _parser = argparse.ArgumentParser(
+        description="Step 3b: Finalize RBF alignment and map colors to full PLY"
+    )
     _parser.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     _parser.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
     _parser.add_argument("--from-coarse", action="store_true")
@@ -56,7 +59,7 @@ def main() -> None:
 
     H_d, W_d = dng_feat.shape
     H_p, W_p = normal_hf.shape
-    print(f"[Load] DNG={W_d}x{H_d}, PLY grid={W_p}x{H_p} ({time.time()-t0:.2f}s)", flush=True)
+    print(f"[Load] DNG={W_d}x{H_d}, PLY grid={W_p}x{H_p} ({time.time() - t0:.2f}s)", flush=True)
 
     inner_clean = cv2.erode(
         inner_mask.astype(np.uint8),
@@ -84,7 +87,9 @@ def main() -> None:
 
     def warp_h(src, border=0):
         return cv2.warpPerspective(
-            src, H_ply_to_dng, (W_p, H_p),
+            src,
+            H_ply_to_dng,
+            (W_p, H_p),
             flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
             borderValue=border,
         )
@@ -116,12 +121,14 @@ def main() -> None:
     pts_raw, shifts_raw, scores_raw = [], [], []
     for cy in range(search_r + patch_half, H_p - search_r - patch_half, step):
         for cx in range(search_r + patch_half, W_p - search_r - patch_half, step):
-            tmpl = p_match[cy - patch_half:cy + patch_half, cx - patch_half:cx + patch_half]
-            mask_p = inner_clean[cy - patch_half:cy + patch_half, cx - patch_half:cx + patch_half]
+            tmpl = p_match[cy - patch_half : cy + patch_half, cx - patch_half : cx + patch_half]
+            mask_p = inner_clean[cy - patch_half : cy + patch_half, cx - patch_half : cx + patch_half]
             if mask_p.mean() < 0.9 or float((tmpl > 0.14).mean()) < 0.05:
                 continue
-            win = d_match[cy - patch_half - search_r:cy + patch_half + search_r,
-                          cx - patch_half - search_r:cx + patch_half + search_r]
+            win = d_match[
+                cy - patch_half - search_r : cy + patch_half + search_r,
+                cx - patch_half - search_r : cx + patch_half + search_r,
+            ]
             if float(win.std()) < 0.02 or float(tmpl.std()) < 0.02:
                 continue
             res = np.nan_to_num(cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED), nan=-1.0)
@@ -154,7 +161,7 @@ def main() -> None:
     keep = np.ones(len(pts_raw), dtype=bool)
     for i in range(len(pts_raw)):
         dists = np.linalg.norm(pts_raw - pts_raw[i], axis=1)
-        nn = np.argsort(dists)[1:min(7, len(pts_raw))]
+        nn = np.argsort(dists)[1 : min(7, len(pts_raw))]
         med_shift = np.median(shifts_raw[nn], axis=0)
         if np.linalg.norm(shifts_raw[i] - med_shift) > 8.0:
             keep[i] = False
@@ -162,8 +169,14 @@ def main() -> None:
     pts = pts_raw[keep]
     shifts = shifts_raw[keep]
     mags_kept = np.hypot(shifts[:, 0], shifts[:, 1])
-    print(f"[Patch-NCC] raw={len(pts_raw)}, kept_after_outlier_filter={len(pts)} (dropped {(~keep).sum()})", flush=True)
-    print(f"  kept shift px: mean={mags_kept.mean():.2f}, median={np.median(mags_kept):.2f}, p90={np.percentile(mags_kept, 90):.2f}, max={mags_kept.max():.2f}", flush=True)
+    print(
+        f"[Patch-NCC] raw={len(pts_raw)}, kept_after_outlier_filter={len(pts)} (dropped {(~keep).sum()})",
+        flush=True,
+    )
+    print(
+        f"  kept shift px: mean={mags_kept.mean():.2f}, median={np.median(mags_kept):.2f}, p90={np.percentile(mags_kept, 90):.2f}, max={mags_kept.max():.2f}",
+        flush=True,
+    )
 
     # Fit smooth thin-plate-spline RBF with gentle smoothing & smooth radial decay outside embroidery
     s_q = 0.25
@@ -171,7 +184,9 @@ def main() -> None:
     qx, qy = np.meshgrid(np.linspace(0, W_p - 1, qw), np.linspace(0, H_p - 1, qh))
     qpts = np.column_stack([qx.ravel(), qy.ravel()])
 
-    rbf = RBFInterpolator(pts, shifts, kernel="thin_plate_spline", smoothing=config.rbf_smoothing, degree=1)
+    rbf = RBFInterpolator(
+        pts, shifts, kernel="thin_plate_spline", smoothing=config.rbf_smoothing, degree=1
+    )
     uv = rbf(qpts).reshape(qh, qw, 2).astype(np.float32)
 
     dist_mask = np.zeros((qh, qw), dtype=np.uint8)
@@ -203,7 +218,14 @@ def main() -> None:
     map_y = grid_y + flow_dy
 
     def warp_f(src, border=0):
-        return cv2.remap(src, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=border)
+        return cv2.remap(
+            src,
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=border,
+        )
 
     w_bgr_f = warp_f(w_bgr_h, (240, 240, 240))
     w_s_f = warp_f(w_s_h, 0.0)
@@ -214,24 +236,24 @@ def main() -> None:
     emb_u = ((ply_sub > 0.12) | (w_s_h > 0.12) | (w_s_f > 0.12)) & inner_clean
     metrics = {
         "homog_inner_solid": ncc(ply_sub, w_s_h, inner_clean),
-        "rbf_inner_solid":   ncc(ply_sub, w_s_f, inner_clean),
+        "rbf_inner_solid": ncc(ply_sub, w_s_f, inner_clean),
         "homog_inner_mix55": ncc(ply_sub, w_m55_h, inner_clean),
-        "rbf_inner_mix55":   ncc(ply_sub, w_m55_f, inner_clean),
+        "rbf_inner_mix55": ncc(ply_sub, w_m55_f, inner_clean),
         "homog_inner_mix37": ncc(ply_sub, w_m37_h, inner_clean),
-        "rbf_inner_mix37":   ncc(ply_sub, w_m37_f, inner_clean),
-        "homog_inner_edge":  ncc(ply_sub, w_e_h, inner_clean),
-        "rbf_inner_edge":    ncc(ply_sub, w_e_f, inner_clean),
-        "homog_emb_mix37":   ncc(ply_sub, w_m37_h, emb_u),
-        "rbf_emb_mix37":     ncc(ply_sub, w_m37_f, emb_u),
-        "homog_emb_edge":    ncc(ply_sub, w_e_h, emb_u),
-        "rbf_emb_edge":      ncc(ply_sub, w_e_f, emb_u),
+        "rbf_inner_mix37": ncc(ply_sub, w_m37_f, inner_clean),
+        "homog_inner_edge": ncc(ply_sub, w_e_h, inner_clean),
+        "rbf_inner_edge": ncc(ply_sub, w_e_f, inner_clean),
+        "homog_emb_mix37": ncc(ply_sub, w_m37_h, emb_u),
+        "rbf_emb_mix37": ncc(ply_sub, w_m37_f, emb_u),
+        "homog_emb_edge": ncc(ply_sub, w_e_h, emb_u),
+        "rbf_emb_edge": ncc(ply_sub, w_e_f, emb_u),
         "flow_mag_mean_emb": float(mag[emb_u].mean()),
-        "flow_mag_p95_emb":  float(np.percentile(mag[emb_u], 95)),
-        "flow_mag_max":      float(mag.max()),
-        "flow_jac_min":      float(jac.min()),
-        "flow_jac_max":      float(jac.max()),
-        "n_patches_raw":     int(len(pts_raw)),
-        "n_patches_kept":    int(len(pts)),
+        "flow_mag_p95_emb": float(np.percentile(mag[emb_u], 95)),
+        "flow_mag_max": float(mag.max()),
+        "flow_jac_min": float(jac.min()),
+        "flow_jac_max": float(jac.max()),
+        "n_patches_raw": int(len(pts_raw)),
+        "n_patches_kept": int(len(pts)),
     }
     print("\n[Final Metrics: Pure Homography vs Homography + Smooth RBF (outlier-filtered)]", flush=True)
     for k, v in metrics.items():
@@ -254,19 +276,27 @@ def main() -> None:
             return float(p[0] / p[2]), float(p[1] / p[2])
 
         # Measure motif span in PLY grid to size square closeup windows nicely
-        corners_p = np.array([
-            dng_to_ply(dx0, dy0), dng_to_ply(dx1, dy0),
-            dng_to_ply(dx1, dy1), dng_to_ply(dx0, dy1),
-        ])
-        span_p = float(max(corners_p[:, 0].max() - corners_p[:, 0].min(),
-                           corners_p[:, 1].max() - corners_p[:, 1].min()))
+        corners_p = np.array(
+            [
+                dng_to_ply(dx0, dy0),
+                dng_to_ply(dx1, dy0),
+                dng_to_ply(dx1, dy1),
+                dng_to_ply(dx0, dy1),
+            ]
+        )
+        span_p = float(
+            max(
+                corners_p[:, 0].max() - corners_p[:, 0].min(),
+                corners_p[:, 1].max() - corners_p[:, 1].min(),
+            )
+        )
         half = int(np.clip(round(0.28 * span_p), 180, 320))
 
         specs = [
-            ("Motif center",         0.52, 0.44),
-            ("Left stem & upper",    0.20, 0.44),
-            ("Bottom-left detail",   0.22, 0.85),
-            ("Right body & top",     0.78, 0.30),
+            ("Motif center", 0.52, 0.44),
+            ("Left stem & upper", 0.20, 0.44),
+            ("Bottom-left detail", 0.22, 0.85),
+            ("Right body & top", 0.78, 0.30),
         ]
         out = []
         for name, rx, ry in specs:
@@ -278,7 +308,6 @@ def main() -> None:
             out.append((name, x0, y0, x1, y1))
         return out
 
-
     regions = auto_regions_from_dng_feat(dng_feat, H_ply_to_dng, W_p, H_p)
     print("\n[Per-region edge NCC & mean shift]", flush=True)
     for rname, x0, y0, x1, y1 in regions:
@@ -289,7 +318,10 @@ def main() -> None:
         he = ncc(ps, w_e_h[y0:y1, x0:x1], rm)
         fe = ncc(ps, w_e_f[y0:y1, x0:x1], rm)
         md = float(mag[y0:y1, x0:x1].mean())
-        print(f"  {rname:26s} | mix37: {hm:.4f}->{fm:.4f} ({fm-hm:+.4f}) | edge: {he:.4f}->{fe:.4f} ({fe-he:+.4f}) | mean|d|={md:.2f}px ({md*spacing:.2f}mm)", flush=True)
+        print(
+            f"  {rname:26s} | mix37: {hm:.4f}->{fm:.4f} ({fm - hm:+.4f}) | edge: {he:.4f}->{fe:.4f} ({fe - he:+.4f}) | mean|d|={md:.2f}px ({md * spacing:.2f}mm)",
+            flush=True,
+        )
 
     np.savez_compressed(
         os.path.join(WORK, "alignment_result.npz"),
@@ -350,14 +382,38 @@ def main() -> None:
     bar_h = 64
     canvas = np.full((ph_vis + bar_h, pw_vis * 3 + 20, 3), 24, dtype=np.uint8)
     canvas[bar_h:, 0:pw_vis] = p1
-    canvas[bar_h:, pw_vis+10:pw_vis*2+10] = p2
-    canvas[bar_h:, pw_vis*2+20:pw_vis*3+20] = p3
-    cv2.putText(canvas, f"1. Pure Homog | mix37={metrics['homog_inner_mix37']:.4f} edge={metrics['homog_inner_edge']:.4f}",
-                (14, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.70, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(canvas, f"2. Homog+SmoothRBF | mix37={metrics['rbf_inner_mix37']:.4f} edge={metrics['rbf_inner_edge']:.4f} p95={metrics['flow_mag_p95_emb']:.1f}px",
-                (pw_vis + 24, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.66, (200, 255, 200), 2, cv2.LINE_AA)
-    cv2.putText(canvas, f"3. Color x PLY Relief (homog_plus_rbf | jac>={metrics['flow_jac_min']:.2f})",
-                (pw_vis*2 + 34, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.66, (255, 235, 190), 2, cv2.LINE_AA)
+    canvas[bar_h:, pw_vis + 10 : pw_vis * 2 + 10] = p2
+    canvas[bar_h:, pw_vis * 2 + 20 : pw_vis * 3 + 20] = p3
+    cv2.putText(
+        canvas,
+        f"1. Pure Homog | mix37={metrics['homog_inner_mix37']:.4f} edge={metrics['homog_inner_edge']:.4f}",
+        (14, 42),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.70,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas,
+        f"2. Homog+SmoothRBF | mix37={metrics['rbf_inner_mix37']:.4f} edge={metrics['rbf_inner_edge']:.4f} p95={metrics['flow_mag_p95_emb']:.1f}px",
+        (pw_vis + 24, 42),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.66,
+        (200, 255, 200),
+        2,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas,
+        f"3. Color x PLY Relief (homog_plus_rbf | jac>={metrics['flow_jac_min']:.2f})",
+        (pw_vis * 2 + 34, 42),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.66,
+        (255, 235, 190),
+        2,
+        cv2.LINE_AA,
+    )
     cv2.imwrite(os.path.join(QA_DIR, "align_check.png"), canvas)
 
     # Render crisp closeup_check.png with non-overlapping titles
@@ -366,8 +422,16 @@ def main() -> None:
     sheet_w = cell_w * 3 + col_gap * 2
     sheet_h = top_h + len(regions) * (hdr_h + cell_h + row_gap)
     sheet = np.full((sheet_h, sheet_w, 3), 24, dtype=np.uint8)
-    cv2.putText(sheet, f"Left: Pure Homography + normal_hf red  |  Mid: Homog+SmoothRBF + normal_hf red  |  Right: Final Color x Relief (homog_plus_rbf)",
-                (18, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+    cv2.putText(
+        sheet,
+        f"Left: Pure Homography + normal_hf red  |  Mid: Homog+SmoothRBF + normal_hf red  |  Right: Final Color x Relief (homog_plus_rbf)",
+        (18, 36),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.72,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
 
     for idx, (rname, x0, y0, x1, y1) in enumerate(regions):
         ry = top_h + idx * (hdr_h + cell_h + row_gap)
@@ -386,17 +450,41 @@ def main() -> None:
             res = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_CUBIC if sc > 1 else cv2.INTER_AREA)
             ox = cx + (cell_w - nw) // 2
             oy = ry + hdr_h + (cell_h - nh) // 2
-            sheet[oy:oy+nh, ox:ox+nw] = res
+            sheet[oy : oy + nh, ox : ox + nw] = res
 
-        cv2.putText(sheet, f"{idx+1}. {rname} | Homog edge={he:.3f}",
-                    (10, ry + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (220, 220, 255), 1, cv2.LINE_AA)
-        cv2.putText(sheet, f"RBF mix={fm:.3f} edge={fe:.3f} ({fe-he:+.3f})",
-                    (cell_w + col_gap + 10, ry + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (200, 255, 200), 1, cv2.LINE_AA)
-        cv2.putText(sheet, f"Color x 3D Relief ({x1-x0}x{y1-y0} px)",
-                    ((cell_w + col_gap) * 2 + 10, ry + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 235, 190), 1, cv2.LINE_AA)
+        cv2.putText(
+            sheet,
+            f"{idx + 1}. {rname} | Homog edge={he:.3f}",
+            (10, ry + 32),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.56,
+            (220, 220, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            sheet,
+            f"RBF mix={fm:.3f} edge={fe:.3f} ({fe - he:+.3f})",
+            (cell_w + col_gap + 10, ry + 32),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.56,
+            (200, 255, 200),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            sheet,
+            f"Color x 3D Relief ({x1 - x0}x{y1 - y0} px)",
+            ((cell_w + col_gap) * 2 + 10, ry + 32),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.56,
+            (255, 235, 190),
+            1,
+            cv2.LINE_AA,
+        )
 
     cv2.imwrite(os.path.join(QA_DIR, "closeup_check.png"), sheet)
-    print(f"[Vis] Updated align_check.png & closeup_check.png ({time.time()-t0:.2f}s)", flush=True)
+    print(f"[Vis] Updated align_check.png & closeup_check.png ({time.time() - t0:.2f}s)", flush=True)
 
     # ---------------------------------------------------------------------------
     # 4. Step E: Streaming full 9,046,040-vertex PLY color mapping
@@ -454,12 +542,12 @@ def main() -> None:
             emb_rgb_sum += rgb[is_emb].sum(axis=0)
             emb_cnt += int(is_emb.sum())
             if len(emb_samples) < 50000:
-                emb_samples.append(rgb[is_emb][::max(1, int(is_emb.sum()) // 3000)])
+                emb_samples.append(rgb[is_emb][:: max(1, int(is_emb.sum()) // 3000)])
         if is_bg.any():
             bg_rgb_sum += rgb[is_bg].sum(axis=0)
             bg_cnt += int(is_bg.sum())
             if len(bg_samples) < 50000:
-                bg_samples.append(rgb[is_bg][::max(1, int(is_bg.sum()) // 3000)])
+                bg_samples.append(rgb[is_bg][:: max(1, int(is_bg.sum()) // 3000)])
 
         return rgb
 
@@ -471,21 +559,35 @@ def main() -> None:
     print(f"  Output size: {out_size:,} bytes (header and stride validated)", flush=True)
     print(f"  Clamped OOB: {n_oob:,} / {n_verts:,} ({100.0 * n_oob / n_verts:.4f}%)", flush=True)
     print(f"  Mean RGB overall   : {np.round(total_rgb_sum / n_verts, 2).tolist()}", flush=True)
-    print(f"  Mean RGB white cloth: {np.round(bg_rgb_sum / max(bg_cnt, 1), 2).tolist()} (n={bg_cnt:,})", flush=True)
-    print(f"  Mean RGB embroidery : {np.round(emb_rgb_sum / max(emb_cnt, 1), 2).tolist()} (n={emb_cnt:,})", flush=True)
+    print(
+        f"  Mean RGB white cloth: {np.round(bg_rgb_sum / max(bg_cnt, 1), 2).tolist()} (n={bg_cnt:,})",
+        flush=True,
+    )
+    print(
+        f"  Mean RGB embroidery : {np.round(emb_rgb_sum / max(emb_cnt, 1), 2).tolist()} (n={emb_cnt:,})",
+        flush=True,
+    )
 
     if emb_samples:
         es = np.vstack(emb_samples)
-        print(f"  Emb RGB p10/p50/p90 : p10={np.percentile(es,10,axis=0).round(1).tolist()} p50={np.percentile(es,50,axis=0).round(1).tolist()} p90={np.percentile(es,90,axis=0).round(1).tolist()}", flush=True)
+        print(
+            f"  Emb RGB p10/p50/p90 : p10={np.percentile(es, 10, axis=0).round(1).tolist()} p50={np.percentile(es, 50, axis=0).round(1).tolist()} p90={np.percentile(es, 90, axis=0).round(1).tolist()}",
+            flush=True,
+        )
         # Check color diversity (G-R and B-R and channel std)
-        print(f"  Emb R<G frac={float((es[:,1]>es[:,0]).mean()):.3f}, R<B frac={float((es[:,2]>es[:,0]).mean()):.3f}, G>B frac={float((es[:,1]>es[:,2]).mean()):.3f}", flush=True)
+        print(
+            f"  Emb R<G frac={float((es[:, 1] > es[:, 0]).mean()):.3f}, R<B frac={float((es[:, 2] > es[:, 0]).mean()):.3f}, G>B frac={float((es[:, 1] > es[:, 2]).mean()):.3f}",
+            flush=True,
+        )
     if bg_samples:
         bs = np.vstack(bg_samples)
         sat = (bs.max(axis=1) - bs.min(axis=1)).astype(np.float32)
-        print(f"  Cloth RGB p50={np.percentile(bs,50,axis=0).round(1).tolist()}, median(max-min)={float(np.median(sat)):.1f}", flush=True)
+        print(
+            f"  Cloth RGB p50={np.percentile(bs, 50, axis=0).round(1).tolist()}, median(max-min)={float(np.median(sat)):.1f}",
+            flush=True,
+        )
 
-
-    print(f"\nALL DONE in {time.time()-t0:.2f}s", flush=True)
+    print(f"\nALL DONE in {time.time() - t0:.2f}s", flush=True)
 
 
 if __name__ == "__main__":

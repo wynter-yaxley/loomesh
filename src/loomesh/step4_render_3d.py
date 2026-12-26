@@ -1,4 +1,4 @@
-﻿"""Step 4: Headless Blender 3D QA renderer for colored embroidery PLY.
+"""Step 4: Headless Blender 3D QA renderer for colored embroidery PLY.
 
 Usage:
     blender.exe --background --python step4_render_3d.py -- \
@@ -81,13 +81,17 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", default=None, help="Colored PLY path (default: ArtifactPaths.colored_ply)")
     p.add_argument("--frame", default=None, help="ply_frame.npz path (default: ArtifactPaths.ply_frame)")
-    p.add_argument("--out", default=None, help="Output 2x2 PNG path (default: ArtifactPaths.render_3d_check)")
+    p.add_argument(
+        "--out", default=None, help="Output 2x2 PNG path (default: ArtifactPaths.render_3d_check)"
+    )
     p.add_argument("--maps", default=None, help="Optional ply_maps.npz path for fallback focus")
     p.add_argument("--engine", default="CYCLES", choices=["CYCLES", "BLENDER_EEVEE"])
     p.add_argument("--samples", type=int, default=24, help="Render samples per panel")
     p.add_argument("--res", default="960x720", help="Per-panel resolution WxH (2x2 output)")
     p.add_argument("--color-space", default="SRGB", choices=["SRGB", "LINEAR"])
-    p.add_argument("--decimate-ratio", type=float, default=1.0, help="Optional mesh decimate ratio (0, 1]")
+    p.add_argument(
+        "--decimate-ratio", type=float, default=1.0, help="Optional mesh decimate ratio (0, 1]"
+    )
     p.add_argument("--device", default="AUTO", choices=["AUTO", "OPTIX", "CUDA", "CPU"])
     return p.parse_args(argv)
 
@@ -158,7 +162,7 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
                     matched = [d for d in prefs.devices if d.type == ct]
                     if matched:
                         for d in prefs.devices:
-                            d.use = (d.type == ct)
+                            d.use = d.type == ct
                         scene.cycles.device = "GPU"
                         active_device = f"GPU/{ct} ({matched[0].name})"
                         break
@@ -190,7 +194,9 @@ def import_colored_ply(ply_path: Path, color_space: str, decimate_ratio: float) 
         raise RuntimeError(f"No mesh imported from {ply_path}")
     obj = added[0]
     mesh = obj.data
-    print(f"[import] {ply_path.name}: {len(mesh.vertices):,} verts, {len(mesh.polygons):,} faces ({time.perf_counter() - t0:.2f}s)")
+    print(
+        f"[import] {ply_path.name}: {len(mesh.vertices):,} verts, {len(mesh.polygons):,} faces ({time.perf_counter() - t0:.2f}s)"
+    )
 
     if 0.0 < decimate_ratio < 1.0:
         t1 = time.perf_counter()
@@ -199,7 +205,9 @@ def import_colored_ply(ply_path: Path, color_space: str, decimate_ratio: float) 
         mod.ratio = decimate_ratio
         bpy.context.view_layer.objects.active = obj
         bpy.ops.object.modifier_apply(modifier=mod.name)
-        print(f"[decimate] ratio={decimate_ratio:.3f} -> {len(obj.data.vertices):,} verts, {len(obj.data.polygons):,} faces ({time.perf_counter() - t1:.2f}s)")
+        print(
+            f"[decimate] ratio={decimate_ratio:.3f} -> {len(obj.data.vertices):,} verts, {len(obj.data.polygons):,} faces ({time.perf_counter() - t1:.2f}s)"
+        )
 
     return obj
 
@@ -209,12 +217,14 @@ def align_to_frame(obj: bpy.types.Object, frame_path: Path) -> dict[str, float]:
     origin = frame["origin"].astype(np.float64)
     basis = frame["basis"].astype(np.float64)  # rows = [PC1, PC2, PC3], det=+1
     t = -(basis @ origin)
-    mat = Matrix((
-        (basis[0, 0], basis[0, 1], basis[0, 2], t[0]),
-        (basis[1, 0], basis[1, 1], basis[1, 2], t[1]),
-        (basis[2, 0], basis[2, 1], basis[2, 2], t[2]),
-        (0.0, 0.0, 0.0, 1.0),
-    ))
+    mat = Matrix(
+        (
+            (basis[0, 0], basis[0, 1], basis[0, 2], t[0]),
+            (basis[1, 0], basis[1, 1], basis[1, 2], t[1]),
+            (basis[2, 0], basis[2, 1], basis[2, 2], t[2]),
+            (0.0, 0.0, 0.0, 1.0),
+        )
+    )
     obj.matrix_world = mat
     return {
         "u_min": float(frame["u_min"]),
@@ -232,7 +242,9 @@ def setup_material(obj: bpy.types.Object) -> str | None:
         names = [a.name for a in mesh.color_attributes]
         attr_name = "Col" if "Col" in names else names[0]
         attr = mesh.color_attributes[attr_name]
-        print(f"[color_attr] using '{attr_name}' (all={names}, domain={attr.domain}, type={attr.data_type})")
+        print(
+            f"[color_attr] using '{attr_name}' (all={names}, domain={attr.domain}, type={attr.data_type})"
+        )
     else:
         print("[color_attr] WARNING: no color attributes found; using fallback neutral white")
 
@@ -279,11 +291,15 @@ def smooth_2d_box(arr: np.ndarray, radius: int = 1) -> np.ndarray:
     return out / (k * k)
 
 
-def refine_centroid(col_pts: np.ndarray, cx: float, cy: float, radius: float, z_fallback: float) -> Vector:
+def refine_centroid(
+    col_pts: np.ndarray, cx: float, cy: float, radius: float, z_fallback: float
+) -> Vector:
     near = np.hypot(col_pts[:, 0] - cx, col_pts[:, 1] - cy) <= radius
     if int(near.sum()) >= 5:
         sub = col_pts[near]
-        return Vector((float(np.mean(sub[:, 0])), float(np.mean(sub[:, 1])), float(np.median(sub[:, 2]))))
+        return Vector(
+            (float(np.mean(sub[:, 0])), float(np.mean(sub[:, 1])), float(np.median(sub[:, 2])))
+        )
     return Vector((float(cx), float(cy), z_fallback))
 
 
@@ -365,7 +381,9 @@ def find_view_targets(
         cv_lo, cv_hi = float(col_pts[:, 1].min()), float(col_pts[:, 1].max())
         bins = 24
         hist, xe, ye = np.histogram2d(
-            col_pts[:, 0], col_pts[:, 1], bins=bins,
+            col_pts[:, 0],
+            col_pts[:, 1],
+            bins=bins,
             range=[[cu_lo, cu_hi + 1e-3], [cv_lo, cv_hi + 1e-3]],
         )
         hist_s = smooth_2d_box(hist, radius=2)
@@ -377,10 +395,13 @@ def find_view_targets(
 
         # Secondary target: well-separated cluster favoring upper stem+bud or right leaf
         min_sep = max(0.20 * max(u_span, v_span), 30.0)
-        centers = np.stack([
-            0.5 * (xe[:-1] + xe[1:])[:, None].repeat(bins, axis=1),
-            0.5 * (ye[:-1] + ye[1:])[None, :].repeat(bins, axis=0),
-        ], axis=-1)
+        centers = np.stack(
+            [
+                0.5 * (xe[:-1] + xe[1:])[:, None].repeat(bins, axis=1),
+                0.5 * (ye[:-1] + ye[1:])[None, :].repeat(bins, axis=0),
+            ],
+            axis=-1,
+        )
         dists = np.hypot(centers[:, :, 0] - flower_pt.x, centers[:, :, 1] - flower_pt.y)
         nz = hist[hist > 0]
         cand_mask = (hist >= max(2.0, float(np.percentile(nz, 40)))) & (dists >= min_sep)
@@ -391,10 +412,14 @@ def find_view_targets(
             si, sj = np.unravel_index(int(np.argmax(score)), score.shape)
             sx_raw = float(centers[si, sj, 0])
             sy_raw = float(centers[si, sj, 1])
-            sec_pt = refine_centroid(col_pts, sx_raw, sy_raw, max(0.08 * max(u_span, v_span), 10.0), z_med)
+            sec_pt = refine_centroid(
+                col_pts, sx_raw, sy_raw, max(0.08 * max(u_span, v_span), 10.0), z_med
+            )
         else:
             top_idx = int(np.argmax(col_pts[:, 1]))
-            sec_pt = Vector((float(col_pts[top_idx, 0]), float(col_pts[top_idx, 1]), float(col_pts[top_idx, 2])))
+            sec_pt = Vector(
+                (float(col_pts[top_idx, 0]), float(col_pts[top_idx, 1]), float(col_pts[top_idx, 2]))
+            )
 
     print(
         f"[targets] source={used_source} | cloth_span=({u_span:.1f}x{v_span:.1f}mm) "
@@ -410,7 +435,9 @@ def find_view_targets(
     }
 
 
-def make_camera(name: str, loc: Vector, target: Vector, ortho_scale: float | None = None, lens: float = 50.0) -> bpy.types.Object:
+def make_camera(
+    name: str, loc: Vector, target: Vector, ortho_scale: float | None = None, lens: float = 50.0
+) -> bpy.types.Object:
     cam_data = bpy.data.cameras.new(name)
     cam_data.clip_start = 1.0
     cam_data.clip_end = 10000.0
@@ -427,7 +454,9 @@ def make_camera(name: str, loc: Vector, target: Vector, ortho_scale: float | Non
     return cam_obj
 
 
-def add_area_light(name: str, loc: Vector, target: Vector, energy: float, size: float, color=(1.0, 1.0, 1.0)) -> bpy.types.Object:
+def add_area_light(
+    name: str, loc: Vector, target: Vector, energy: float, size: float, color=(1.0, 1.0, 1.0)
+) -> bpy.types.Object:
     ld = bpy.data.lights.new(name, type="AREA")
     ld.energy = energy
     ld.size = size
@@ -439,7 +468,9 @@ def add_area_light(name: str, loc: Vector, target: Vector, energy: float, size: 
     return lo
 
 
-def add_sun_light(name: str, direction_from: Vector, energy: float, angle_deg: float = 6.0, color=(1.0, 0.985, 0.96)) -> bpy.types.Object:
+def add_sun_light(
+    name: str, direction_from: Vector, energy: float, angle_deg: float = 6.0, color=(1.0, 0.985, 0.96)
+) -> bpy.types.Object:
     ld = bpy.data.lights.new(name, type="SUN")
     ld.energy = energy
     ld.angle = float(np.deg2rad(angle_deg))
@@ -462,13 +493,15 @@ def set_lighting_soft(center: Vector, span: float) -> None:
     clear_lights()
     dist = span * 1.4
     # Gentle high sun gives even crispness across the entire cloth
-    add_sun_light("SoftSun", Vector((-0.35, -0.30, 0.89)), energy=0.75, angle_deg=35.0, color=(1.0, 0.99, 0.98))
+    add_sun_light(
+        "SoftSun", Vector((-0.35, -0.30, 0.89)), energy=0.75, angle_deg=35.0, color=(1.0, 0.99, 0.98)
+    )
     # Broad balanced key + fill area lights scaled to mm units (4*pi*d^2 compensation)
     add_area_light(
         "SoftKey",
         center + Vector((-0.50 * span, -0.40 * span, dist)),
         center,
-        energy=5.2 * (dist ** 2),
+        energy=5.2 * (dist**2),
         size=span * 1.6,
         color=(1.0, 0.99, 0.97),
     )
@@ -476,13 +509,20 @@ def set_lighting_soft(center: Vector, span: float) -> None:
         "SoftFill",
         center + Vector((0.55 * span, 0.45 * span, dist * 1.1)),
         center,
-        energy=3.2 * (dist ** 2),
+        energy=3.2 * (dist**2),
         size=span * 1.8,
         color=(0.95, 0.97, 1.0),
     )
 
 
-def set_lighting_raking(target: Vector, span: float, sun_az_deg: float, sun_el_deg: float, sun_energy: float = 3.8, fill_factor: float = 7.5) -> None:
+def set_lighting_raking(
+    target: Vector,
+    span: float,
+    sun_az_deg: float,
+    sun_el_deg: float,
+    sun_energy: float = 3.8,
+    fill_factor: float = 7.5,
+) -> None:
     """Low-angle directional cross-light + cool soft fill to highlight stitch relief and true thread hue."""
     clear_lights()
     az = np.deg2rad(sun_az_deg)
@@ -492,12 +532,14 @@ def set_lighting_raking(target: Vector, span: float, sun_az_deg: float, sun_el_d
 
     fill_az = az + np.pi * 0.85
     fdist = max(span * 1.6, 120.0)
-    fill_loc = target + Vector((np.cos(fill_az) * fdist * 0.65, np.sin(fill_az) * fdist * 0.65, fdist * 0.90))
+    fill_loc = target + Vector(
+        (np.cos(fill_az) * fdist * 0.65, np.sin(fill_az) * fdist * 0.65, fdist * 0.90)
+    )
     add_area_light(
         "RakeFill",
         fill_loc,
         target,
-        energy=fill_factor * (fdist ** 2),
+        energy=fill_factor * (fdist**2),
         size=max(span * 1.6, 160.0),
         color=(0.93, 0.96, 1.0),
     )
@@ -557,6 +599,7 @@ def main() -> None:
     global bpy, Matrix, Vector
     import bpy
     from mathutils import Matrix, Vector
+
     t_total = time.perf_counter()
     args = parse_args()
     ap = ArtifactPaths(args.artifact_dir)
@@ -585,22 +628,48 @@ def main() -> None:
 
     aspect = pw / ph
     ortho_scale = max(u_span, v_span * aspect) * 1.12
-    cam1 = make_camera("Cam1_TopOrtho", cloth_c + Vector((0.0, 0.0, cloth_span * 1.8)), cloth_c, ortho_scale=ortho_scale)
+    cam1 = make_camera(
+        "Cam1_TopOrtho", cloth_c + Vector((0.0, 0.0, cloth_span * 1.8)), cloth_c, ortho_scale=ortho_scale
+    )
 
     d2 = cloth_span * 1.38
-    cam2 = make_camera("Cam2_Oblique45", cloth_c + Vector((0.18 * d2, -0.70 * d2, 0.70 * d2)), cloth_c, lens=45.0)
+    cam2 = make_camera(
+        "Cam2_Oblique45", cloth_c + Vector((0.18 * d2, -0.70 * d2, 0.70 * d2)), cloth_c, lens=45.0
+    )
 
     d3 = flower_w * 1.90
-    cam3 = make_camera("Cam3_FlowerClose", flower_c + Vector((-0.26 * d3, -0.66 * d3, 0.64 * d3)), flower_c, lens=55.0)
+    cam3 = make_camera(
+        "Cam3_FlowerClose", flower_c + Vector((-0.26 * d3, -0.66 * d3, 0.64 * d3)), flower_c, lens=55.0
+    )
 
     d4 = sec_w * 1.90
-    cam4 = make_camera("Cam4_DetailClose", sec_c + Vector((0.28 * d4, -0.62 * d4, 0.66 * d4)), sec_c, lens=55.0)
+    cam4 = make_camera(
+        "Cam4_DetailClose", sec_c + Vector((0.28 * d4, -0.62 * d4, 0.66 * d4)), sec_c, lens=55.0
+    )
 
     shots = [
         ("1. TOP ORTHO (SOFT)", cam1, lambda: set_lighting_soft(cloth_c, cloth_span)),
-        ("2. 45 DEG OBLIQUE (FOLDS)", cam2, lambda: set_lighting_raking(cloth_c, cloth_span, sun_az_deg=18.0, sun_el_deg=20.0, sun_energy=3.2, fill_factor=5.5)),
-        ("3. FLOWER CENTER (RAKE LIGHT)", cam3, lambda: set_lighting_raking(flower_c, flower_w, sun_az_deg=12.0, sun_el_deg=16.0, sun_energy=4.2, fill_factor=6.5)),
-        ("4. STEM/LEAF DETAIL (RAKE)", cam4, lambda: set_lighting_raking(sec_c, sec_w, sun_az_deg=155.0, sun_el_deg=17.0, sun_energy=4.2, fill_factor=6.5)),
+        (
+            "2. 45 DEG OBLIQUE (FOLDS)",
+            cam2,
+            lambda: set_lighting_raking(
+                cloth_c, cloth_span, sun_az_deg=18.0, sun_el_deg=20.0, sun_energy=3.2, fill_factor=5.5
+            ),
+        ),
+        (
+            "3. FLOWER CENTER (RAKE LIGHT)",
+            cam3,
+            lambda: set_lighting_raking(
+                flower_c, flower_w, sun_az_deg=12.0, sun_el_deg=16.0, sun_energy=4.2, fill_factor=6.5
+            ),
+        ),
+        (
+            "4. STEM/LEAF DETAIL (RAKE)",
+            cam4,
+            lambda: set_lighting_raking(
+                sec_c, sec_w, sun_az_deg=155.0, sun_el_deg=17.0, sun_energy=4.2, fill_factor=6.5
+            ),
+        ),
     ]
 
     scene = bpy.context.scene
@@ -618,11 +687,10 @@ def main() -> None:
 
         t_s = time.perf_counter()
         stitch_2x2(panel_paths, out_path, pw, ph)
-        print(f"[stitch] {out_path} ({pw*2}x{ph*2}) ({time.perf_counter() - t_s:.2f}s)")
+        print(f"[stitch] {out_path} ({pw * 2}x{ph * 2}) ({time.perf_counter() - t_s:.2f}s)")
 
     print(f"TOTAL_ELAPSED: {time.perf_counter() - t_total:.2f}s")
 
 
 if __name__ == "__main__":
     main()
-
