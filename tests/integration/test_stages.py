@@ -22,7 +22,7 @@ def test_project_bake_and_flatten(tmp_path):
     coords = np.stack((x * 0.15, y * 0.15, height), axis=-1)
     normals = np.broadcast_to([-0.2, 0.02 / 0.15, 1.0], coords.shape)
     points = np.concatenate((coords, normals), axis=-1).reshape(-1, 6).astype("<f8")
-    head = "ply\nformat binary_little_endian 1.0\nelement vertex %d\n" % len(points)
+    head = f"ply\nformat binary_little_endian 1.0\nelement vertex {len(points)}\n"
     head += "".join(f"property double {k}\n" for k in ("x", "y", "z", "nx", "ny", "nz"))
     head += "end_header\n"
     raw.write_bytes(head.encode() + points.tobytes())

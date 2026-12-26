@@ -5,13 +5,13 @@ import struct
 import numpy as np
 import pytest
 
-from loomesh.io_ply import inspect_ply, write_colors, atomic_output
+from loomesh.io_ply import atomic_output, inspect_ply, write_colors
 
 
 def fixture(path, fields="red green blue", *, double=False, faces=True):
     kind, fmt = ("double", "d") if double else ("float", "f")
     names = fields.split()
-    attrs = [f"property {kind} {k}" for k in "x y z nx ny nz".split()]
+    attrs = [f"property {kind} {k}" for k in ["x", "y", "z", "nx", "ny", "nz"]]
     header = [
         "ply",
         "format binary_little_endian 1.0",
@@ -22,7 +22,7 @@ def fixture(path, fields="red green blue", *, double=False, faces=True):
     ]
     if faces:
         header += ["element face 2", "property list uchar int vertex_indices"]
-    head = ("\r\n".join(header + ["end_header", ""])).encode()
+    head = ("\r\n".join([*header, "end_header", ""])).encode()
     records = [
         struct.pack(
             "<" + fmt * 6 + "B" * len(names),
@@ -76,7 +76,7 @@ def test_rgba_28_and_extra_fields(tmp_path, fields, double):
     changed = bytearray()
     for v in vs:
         row = bytearray(v)
-        for name, value in zip(("red", "green", "blue"), (9, 8, 7)):
+        for name, value in zip(("red", "green", "blue"), (9, 8, 7), strict=True):
             row[(48 if double else 24) + fields.split().index(name)] = value
         changed.extend(row)
     assert dst.read_bytes() == h + changed + tail
@@ -88,6 +88,7 @@ def test_reject_bad_layout(tmp_path):
     dst.write_bytes(b"previous")
     data = src.read_bytes()
     for broken in (
+        b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nend_header\n",
         h + vs[0],
         data[:-12],
         data.replace(b"float nx", b"float x"),
@@ -142,6 +143,5 @@ def test_path_alias_rejected(tmp_path):
     for name in (alias, src):
         with pytest.raises(ValueError):
             write_colors(src, name, color)
-    with atomic_output(src, tmp_path / "out"):
-        with pytest.raises(RuntimeError):
-            write_colors(src, tmp_path / "out", color)
+    with atomic_output(src, tmp_path / "out"), pytest.raises(RuntimeError):
+        write_colors(src, tmp_path / "out", color)

@@ -1,17 +1,19 @@
 """Verified stage cache and last successful snapshot, scoped to one artifact."""
 
-from contextlib import ExitStack
 import hashlib
 import json
 import os
 import shutil
+from collections.abc import Iterable
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 SCHEMA = 1
 
 
-def digest(path):
+def digest(path: Path | str) -> str:
     checksum = hashlib.sha256()
     with Path(path).open("rb") as f:
         for data in iter(lambda: f.read(2**20), b""):
@@ -19,11 +21,11 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def key_for(data):
+def key_for(data: object) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def read_current(root):
+def read_current(root: Path) -> dict[str, Any]:
     file = root / ".loomesh/current.json"
     if not file.exists():
         return {}
@@ -33,7 +35,7 @@ def read_current(root):
     return data
 
 
-def checked_outputs(folder, names):
+def checked_outputs(folder: Path, names: Iterable[str]) -> dict[str, str]:
     outputs = {}
     for name in names:
         file = folder / name
@@ -47,13 +49,13 @@ def checked_outputs(folder, names):
     return outputs
 
 
-def reusable(root, record, key, names):
+def reusable(root: Path, record: dict[str, Any], key: str, names: Iterable[str]) -> bool:
     if record.get("key") != key or set(record.get("outputs", {})) != set(names):
         return False
     return all((root / p).is_file() and digest(root / p) == sha for p, sha in record["outputs"].items())
 
 
-def publish(root, workspace, manifest):
+def publish(root: Path, workspace: Path, manifest: dict[str, Any]) -> None:
     """Commit the pointer last. Roll back individual replacements on a reported failure."""
     with ExitStack() as temporary, ExitStack() as rollback:
         for record in manifest["stages"].values():

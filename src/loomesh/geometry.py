@@ -19,11 +19,13 @@ def pca_frame(points: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.n
     return origin, np.stack((u, v / np.linalg.norm(v), w)), values[::-1]
 
 
-def pixel_uv(col, row, width, height):
+def pixel_uv(col: np.ndarray, row: np.ndarray, width: int, height: int) -> np.ndarray:
     return np.stack(((col + 0.5) / width, 1.0 - (row + 0.5) / height), axis=-1).astype(np.float32)
 
 
-def flatten_normals(nu, nv, nw, fu, fv):
+def flatten_normals(
+    nu: np.ndarray, nv: np.ndarray, nw: np.ndarray, fu: np.ndarray | float, fv: np.ndarray | float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Inverse transpose for w' = w - f(u,v). Preserve absent (zero) normals."""
     x, y = nu + fu * nw, nv + fv * nw
     length = np.sqrt(x * x + y * y + nw * nw)

@@ -2,15 +2,14 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from loomesh import ArtifactPaths, PipelineConfig, plan, run
-from loomesh import pipeline
+from loomesh import ArtifactPaths, PipelineConfig, pipeline, plan, run
 from loomesh.run_pipeline import from_args, parser
 from tools.quality import ROOT
 
@@ -25,7 +24,7 @@ def inputs(tmp_path):
     ply.write_bytes(b"scanA")
     dng = raw / "source.dng"
     dng.write_bytes(b"photo")
-    return dict(artifact_dir=root, ply=ply, dng=dng)
+    return {"artifact_dir": root, "ply": ply, "dng": dng}
 
 
 @pytest.fixture
@@ -154,7 +153,7 @@ def test_blender_failure_propagates(inputs, monkeypatch, fake):
 
     monkeypatch.setattr(pipeline, "execute", broken)
     for code in [1, 0]:
-        monkeypatch.setattr(subprocess, "run", lambda cmd: SimpleNamespace(returncode=code))
+        monkeypatch.setattr(subprocess, "run", lambda cmd, code=code: SimpleNamespace(returncode=code))
         with pytest.raises(RuntimeError, match="exit code" if code else "missing"):
             run(plan(**inputs, targets=["assets"], blender=sys.executable, force=True))
         assert current.read_bytes() == before

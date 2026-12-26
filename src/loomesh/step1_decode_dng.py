@@ -470,7 +470,7 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     print(f"[decode] After GainMap corner/center lum ratio = {ratio_after_gm:.3f}")
 
     # Smooth quadratic flat-field flattening strictly from neutral white fabric
-    field, bg_rgb = _estimate_white_bg_field(lin_rgb)
+    field, _bg_rgb = _estimate_white_bg_field(lin_rgb)
     # Normalize each pixel by the estimated background field luminance
     field_norm = field / float(np.median(field))
     flat_applied = False
@@ -567,7 +567,7 @@ def _extract_panel_feature(srgb_u8: np.ndarray, lab: np.ndarray) -> tuple[np.nda
     ph = int(stats[best_cid, cv2.CC_STAT_HEIGHT])
 
     # Erode inward ~3.5% of panel size to exclude outer cloth seam and 4 thin corner L-marks
-    erode_r = max(18, int(round(0.035 * min(pw, ph))))
+    erode_r = max(18, round(0.035 * min(pw, ph)))
     erode_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * erode_r + 1, 2 * erode_r + 1))
     panel_interior = cv2.erode(panel_filled, erode_k)
     if panel_interior.sum() < int(0.03 * h * w):
@@ -690,9 +690,9 @@ def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
             cc_stats[cid, cv2.CC_STAT_HEIGHT],
         )
         # Exclude extreme image margin artifacts (outside embroidery frame)
-        if x < w * 0.08 or (x + cw) > w * 0.92 or y < h * 0.08 or (y + ch) > h * 0.92:
-            if area < 20000:
-                continue
+        at_margin = x < w * 0.08 or (x + cw) > w * 0.92 or y < h * 0.08 or (y + ch) > h * 0.92
+        if at_margin and area < 20000:
+            continue
         main_color[labels == cid] = 255
         kept_cc += 1
 
@@ -820,7 +820,7 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     """Create ~1800px wide QC image: top side-by-side overview, bottom zoomed center crop for fine stems."""
     h, w, _ = srgb_u8.shape
     panel_w = 900
-    panel_h = int(round(h * panel_w / w))
+    panel_h = round(h * panel_w / w)
 
     left = cv2.resize(srgb_u8, (panel_w, panel_h), interpolation=cv2.INTER_AREA)
     feat_u8 = np.clip(np.rint(feat * 255.0), 0, 255).astype(np.uint8)
@@ -837,7 +837,7 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
 
     # Middle strip: zoomed crop covering flower + silvery sage leaf
     cw = min(int(w * 0.34), int((x1 - x0) * 0.58))
-    ch = int(round(cw * 0.52))
+    ch = round(cw * 0.52)
     cx = int(x0 * 0.42 + x1 * 0.58)
     cy = int(y0 * 0.36 + y1 * 0.64)
     cx0 = max(0, min(w - cw, cx - cw // 2))

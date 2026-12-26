@@ -2,15 +2,19 @@
 
 M2.5 开始按 [两阶段验收表](m2.5.md) 执行。用例目录新增 10 项，分两阶段激活。初版 M0–M2 记录作为历史起点保留。
 
-[用例目录](test-catalog.json) 按里程碑登记。生效范围见 `tools/quality.py`。当前 CI 覆盖 Linux 3.10、3.12 及 Windows 3.12。只上传匿名汇总。完整兼容矩阵与发布验证为后续目标。在仓库根目录的独立虚拟环境执行以下命令。
+[用例目录](test-catalog.json) 按里程碑登记。生效范围见 `tools/quality.py`。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。只上传匿名测试汇总和 CodeQL 扫描信息。在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
 
 ```sh
 python -m pip install -e ".[dev]"
 python -m ruff check src tests tools
 python -m ruff format --check src tests tools
-python -m pytest -q --junitxml=reports/tests.xml --cov=loomesh --cov-branch
+python tools/debt.py --base HEAD
+npx --yes pyright@1.1.408
+python -m pytest -q --junitxml=reports/tests.xml --cov --cov-branch --cov-report=term --cov-report=json:reports/coverage.json
 python tools/quality.py report local local
 ```
+
+拆分或缩小超限项后用 `python tools/debt.py --write` 收紧，再对照改动前的可信提交执行 `--base`。新增超限不会自动入账。基线见 `tools/debt.json`。C901 由此命令独立执行。SLOC 逐行统计含代码标记的行，不含文档字符串、纯注释和空行。控制嵌套按 AST 计，含 elif 对应的嵌套 if。类型范围包括所有共享核心模块，依赖 Blender 的脚本继续接受 Ruff、层级与规模检查。GPU 枚举时两个渲染适配器必须分别尝试每个后端，因此仅在对应异常分支说明 PERF203 例外。
 
 <a id="03-ci"></a>
 

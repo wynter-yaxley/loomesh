@@ -2,19 +2,20 @@ import argparse
 import sys
 import time
 from pathlib import Path
+
 import numpy as np
-from scipy.ndimage import gaussian_filter, binary_closing, binary_erosion
+from scipy.ndimage import binary_closing, binary_erosion, gaussian_filter
 
 try:
     from .geometry import pca_frame
     from .io_ply import vertex_layout
-    from .contracts import PipelineConfig, add_projection_options
+    from .options import PipelineConfig, add_projection_options
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import pca_frame
     from io_ply import vertex_layout
-    from contracts import PipelineConfig, add_projection_options
+    from options import PipelineConfig, add_projection_options
     from paths import ArtifactPaths
 
 SAMPLE_COUNT = 250_000
@@ -226,7 +227,7 @@ def main():
     normal_hf = np.sqrt((nu_pre - nu_bg) ** 2 + (nv_pre - nv_bg) ** 2).astype(np.float32) * mask_f
 
     # Erode valid_mask inward by ~2 mm (13 px) to suppress cloth-edge artifacts
-    erode_px = max(1, int(round(ERODE_MM / MM_PER_PX)))
+    erode_px = max(1, round(ERODE_MM / MM_PER_PX))
     y_e, x_e = np.ogrid[-erode_px : erode_px + 1, -erode_px : erode_px + 1]
     disk = (x_e * x_e + y_e * y_e) <= erode_px * erode_px
     inner_mask = binary_erosion(valid_mask, structure=disk)
