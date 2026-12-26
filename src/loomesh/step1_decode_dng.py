@@ -1,4 +1,4 @@
-"""Step 1: Decode Redmi K70 Ultra DNG to flat-field sRGB and extract embroidery feature map."""
+"""Step 1: Decode DNG to flat-field sRGB and extract embroidery feature map."""
 
 from __future__ import annotations
 
@@ -14,9 +14,11 @@ import numpy as np
 
 try:
     from .paths import ArtifactPaths
+    from .radiometry import calibrate, color_record, supports_gainmap
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from paths import ArtifactPaths
+    from radiometry import calibrate, color_record, supports_gainmap
 
 # Target output resolution: half of DefaultCropSize (8176 x 6128) -> (4088 x 3064)
 DOWNSAMPLE = 2
@@ -58,10 +60,13 @@ def _read_dng_tags(path: Path) -> dict:
         11: ("f", 4),
         12: ("d", 8),
     }
-    tags: dict[int, object] = {}
+    tags: dict = {}
     with open(path, "rb") as f:
         hdr = f.read(8)
         endian = "<" if hdr[:2] == b"II" else ">"
+        if hdr[:2] not in (b"II", b"MM") or struct.unpack(endian + "H", hdr[2:4])[0] != 42:
+            raise ValueError("invalid TIFF header")
+        tags["byte_order"] = endian
         ifd_off = struct.unpack(endian + "I", hdr[4:8])[0]
         f.seek(ifd_off)
         count = struct.unpack(endian + "H", f.read(2))[0]
@@ -108,7 +113,7 @@ def _parse_gain_maps(op2_bytes: bytes | None) -> list[dict]:
         body = op2_bytes[pos : pos + size]
         pos += size
         if op_id != 9:
-            continue
+            return []
         (
             top,
             left,
@@ -124,6 +129,12 @@ def _parse_gain_maps(op2_bytes: bytes | None) -> list[dict]:
         sp_v, sp_h, orig_v, orig_h = struct.unpack_from(">dddd", body, 40)
         map_planes = struct.unpack_from(">I", body, 72)[0]
         gains = np.frombuffer(body[76:], dtype=">f4").reshape(map_pts_v, map_pts_h, map_planes)
+        if (
+            map_planes != 1
+            or not np.all(np.isfinite(gains) & (gains > 0))
+            or min(sp_v, sp_h, row_pitch, col_pitch) <= 0
+        ):
+            raise ValueError("invalid GainMap")
         maps.append(
             {
                 "top": top,
@@ -213,11 +224,11 @@ def _linear_to_srgb_u8(lin: np.ndarray) -> np.ndarray:
     return np.clip(np.rint(srgb * 255.0), 0, 255).astype(np.uint8)
 
 
-def _estimate_white_bg_field(lin_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _estimate_white_bg_field(lin_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
     """Estimate smooth illumination field strictly from neutral white fabric pixels."""
     h, w, _ = lin_rgb.shape
     scale = 8
-    sh, sw = h // scale, w // scale
+    sh, sw = max(1, h // scale), max(1, w // scale)
     small = cv2.resize(lin_rgb, (sw, sh), interpolation=cv2.INTER_AREA)
     # Luminance proxy and simple saturation proxy
     mx = small.max(axis=2)
@@ -247,6 +258,8 @@ def _estimate_white_bg_field(lin_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarra
                 pts_y.append(((y0 + y1) * 0.5) / sh * 2.0 - 1.0)
                 pts_rgb.append(np.median(vals, axis=0))
 
+    if len(pts_rgb) < 12:
+        return np.ones((h, w), np.float32), None
     pts_x = np.asarray(pts_x, dtype=np.float32)
     pts_y = np.asarray(pts_y, dtype=np.float32)
     pts_rgb = np.asarray(pts_rgb, dtype=np.float32)
@@ -259,7 +272,9 @@ def _estimate_white_bg_field(lin_rgb: np.ndarray) -> tuple[np.ndarray, np.ndarra
     pred = A @ coef
     resid = np.abs(lum_pts - pred)
     keep = resid <= max(1e-3, np.percentile(resid, 85))
-    coef, _, _, _ = np.linalg.lstsq(A[keep], lum_pts[keep], rcond=None)
+    coef, _, rank, _ = np.linalg.lstsq(A[keep], lum_pts[keep], rcond=None)
+    if rank < 6:
+        return np.ones((h, w), np.float32), None
 
     # Evaluate smooth field at small res then upsample
     yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
@@ -325,12 +340,15 @@ def _color_stats(srgb_u8: np.ndarray) -> dict:
     }
 
 
-def decode_dng_rawpy(dng_path: Path) -> tuple[np.ndarray, dict]:
+def decode_dng_rawpy(dng_path: Path, linear_path: Path | None = None) -> tuple[np.ndarray, dict]:
     """Decode computational/linear DNG without OpcodeList2 GainMap via rawpy."""
     import rawpy
 
     t0 = time.perf_counter()
     with rawpy.imread(str(dng_path)) as r:
+        sizes = r.sizes
+        crop = (sizes.left_margin, sizes.top_margin, sizes.width, sizes.height)
+        flip = sizes.flip
         rgb16 = r.postprocess(
             use_camera_wb=True,
             no_auto_bright=True,
@@ -339,61 +357,23 @@ def decode_dng_rawpy(dng_path: Path) -> tuple[np.ndarray, dict]:
             output_color=rawpy.ColorSpace.sRGB,
         )
     lin_rgb = np.clip(rgb16.astype(np.float32) / 65535.0, 0.0, 1.0)
-    out_h, out_w, _ = lin_rgb.shape
-
-    # Measure outer neutral white fabric luminance & gentle flat-field check
-    lum = 0.2126 * lin_rgb[:, :, 0] + 0.7152 * lin_rgb[:, :, 1] + 0.0722 * lin_rgb[:, :, 2]
-    mx = lin_rgb.max(axis=2)
-    mn = lin_rgb.min(axis=2)
-    sat = (mx - mn) / np.maximum(mx, 1e-4)
-    p20, p97 = np.percentile(lum, [20, 97])
-    white_m = (sat < 0.12) & (lum > p20) & (lum < p97)
-    if white_m.sum() < 1000:
-        white_m = (sat < 0.18) & (lum > p20) & (lum < p97)
-
-    # Normalize so median outer neutral white lands cleanly at ~sRGB 228 (linear ~0.776)
-    # without blowing out any slightly warmer/brighter inner cream silk panel
-    white_med_rgb = np.median(lin_rgb[white_m], axis=0)
-    white_med_lum = float(
-        0.2126 * white_med_rgb[0] + 0.7152 * white_med_rgb[1] + 0.0722 * white_med_rgb[2]
-    )
-    target_lin = ((226.0 / 255.0 + 0.055) / 1.055) ** 2.4  # ~0.761 -> sRGB ~226
-    exp_gain = target_lin / max(white_med_lum, 1e-4)
-
-    # Safety cap: keep 99.9th percentile of bright cloth below 0.985 linear so cream silk never clips
-    p999_lum = float(np.percentile(lum, 99.9))
-    max_safe_gain = 0.96 / max(p999_lum, 1e-4)
-    if exp_gain > max_safe_gain:
-        print(
-            f"[decode-rawpy] Clamping exp_gain {exp_gain:.3f} -> {max_safe_gain:.3f} to protect highlights (p99.9={p999_lum:.3f})"
-        )
-        exp_gain = max_safe_gain
-
-    lin_rgb *= exp_gain
-    print(
-        f"[decode-rawpy] shape={out_w}x{out_h}, exp_gain={exp_gain:.3f} "
-        f"(pre-gain white RGB={np.round(white_med_rgb, 4)})"
-    )
-
-    # Gentle WB trim strictly on neutral outer white fabric (clamped tightly to preserve warm silk tones)
-    post_white_rgb = np.median(lin_rgb[white_m], axis=0)
-    wb_trim = np.mean(post_white_rgb) / np.maximum(post_white_rgb, 1e-4)
-    wb_trim = np.clip(wb_trim, 0.94, 1.06)
-    lin_rgb *= wb_trim[None, None, :]
-    print(f"[decode-rawpy] Gentle white-fabric WB trim={np.round(wb_trim, 4)}")
-
-    srgb_u8 = _linear_to_srgb_u8(lin_rgb)
-    stats = _color_stats(srgb_u8)
+    stats = color_record(lin_rgb, crop, flip, "rawpy_linear16_srgb")
+    srgb_u8 = _finish(lin_rgb, stats, linear_path, rawpy=True)
     stats["elapsed_sec"] = round(time.perf_counter() - t0, 2)
-    stats["decode_backend"] = "rawpy_linear16_srgb"
-    stats["gain_map_count"] = 0
-    stats["flat_field_applied"] = False
-    stats["exposure_gain"] = round(float(exp_gain), 4)
-    stats["wb_trim"] = [round(float(x), 4) for x in wb_trim]
+    stats.update(gain_map_count=0, flat_field_applied=False)
     return srgb_u8, stats
 
 
-def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
+def _finish(rgb, stats, path, *, rawpy):
+    stats.update(calibrate(rgb, rawpy=rawpy))
+    if path is not None:
+        np.save(path, rgb)
+    preview = _linear_to_srgb_u8(rgb)
+    stats.update(_color_stats(preview))
+    return preview
+
+
+def decode_dng(dng_path: Path, linear_path: Path | None = None) -> tuple[np.ndarray, dict]:
     """Decode DNG to flat-field sRGB uint8.
 
     Auto-detects OpcodeList2 GainMap DNGs (e.g. Xiaomi/Redmi RGGB) vs computational/SubIFD0
@@ -401,12 +381,11 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     """
     t0 = time.perf_counter()
     tags = _read_dng_tags(dng_path)
-    if 51009 not in tags or 50964 not in tags:
-        print(
-            f"[decode] OpcodeList2(51009)={'yes' if 51009 in tags else 'no'}, "
-            f"ForwardMatrix1(50964)={'yes' if 50964 in tags else 'no'} -> using rawpy backend"
-        )
-        return decode_dng_rawpy(dng_path)
+    if not supports_gainmap(tags, dng_path.stat().st_size):
+        return decode_dng_rawpy(dng_path, linear_path)
+    gain_maps = _parse_gain_maps(tags[51009])
+    if not gain_maps:
+        return decode_dng_rawpy(dng_path, linear_path)
     w = int(tags[256])
     h = int(tags[257])
     strip_off = int(tags[273])
@@ -424,10 +403,7 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     np.clip(raw_f, 0.0, 1.0, out=raw_f)
 
     # Apply DNG OpcodeList2 GainMaps (lens shading correction)
-    gain_maps = _parse_gain_maps(tags.get(51009))
-    if gain_maps:
-        _apply_gain_maps(raw_f, gain_maps)
-        print(f"[decode] Applied {len(gain_maps)} DNG OpcodeList2 GainMaps (raw max={raw_f.max():.3f})")
+    _apply_gain_maps(raw_f, gain_maps)
 
     # Demosaic at full resolution using verified OpenCV RGGB code (edge-aware)
     # Scale into uint16 preserving full precision above 1.0 if GainMap boosted highlights
@@ -452,7 +428,7 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     # Measure corner vs center luminance after DNG GainMap alone
     lum_raw = 0.2126 * lin_rgb[:, :, 0] + 0.7152 * lin_rgb[:, :, 1] + 0.0722 * lin_rgb[:, :, 2]
     cy, cx = out_h // 2, out_w // 2
-    by, bx = int(out_h * 0.14), int(out_w * 0.14)
+    by, bx = max(1, int(out_h * 0.14)), max(1, int(out_w * 0.14))
     c_med = float(np.median(lum_raw[cy - 200 : cy + 200, cx - 200 : cx + 200]))
     corner_med = float(
         np.median(
@@ -474,7 +450,9 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
     # Normalize each pixel by the estimated background field luminance
     field_norm = field / float(np.median(field))
     flat_applied = False
-    if abs(1.0 - ratio_after_gm) > 0.04 or float(field_norm.max() / field_norm.min()) > 1.08:
+    if _bg_rgb is not None and (
+        abs(1.0 - ratio_after_gm) > 0.04 or float(field_norm.max() / field_norm.min()) > 1.08
+    ):
         # Clamp extreme correction factors safely
         corr = np.clip(1.0 / field_norm, 0.45, 2.2)
         lin_rgb = lin_rgb * corr[:, :, None]
@@ -483,39 +461,17 @@ def decode_dng(dng_path: Path) -> tuple[np.ndarray, dict]:
             f"[decode] Applied smooth flat-field correction (gain range {corr.min():.3f}..{corr.max():.3f})"
         )
 
-    # Exposure normalize so median white fabric lands cleanly at linear ~0.77 (~sRGB 228)
-    lum_flat = 0.2126 * lin_rgb[:, :, 0] + 0.7152 * lin_rgb[:, :, 1] + 0.0722 * lin_rgb[:, :, 2]
-    mx = lin_rgb.max(axis=2)
-    mn = lin_rgb.min(axis=2)
-    sat = (mx - mn) / np.maximum(mx, 1e-4)
-    white_m = (
-        (sat < 0.14)
-        & (lum_flat > np.percentile(lum_flat, 25))
-        & (lum_flat < np.percentile(lum_flat, 97))
+    stats = color_record(
+        lin_rgb,
+        (crop_x, crop_y, crop_w, crop_h),
+        0,
+        "dng_gainmap_cv2_bayer_ea_forwardmatrix1_bradford_srgb_flatfield",
     )
-    white_med_rgb = np.median(lin_rgb[white_m], axis=0)
-    white_med_lum = float(
-        0.2126 * white_med_rgb[0] + 0.7152 * white_med_rgb[1] + 0.0722 * white_med_rgb[2]
-    )
-    target_lin = ((228.0 / 255.0 + 0.055) / 1.055) ** 2.4  # ~0.776
-    exp_gain = target_lin / max(white_med_lum, 1e-4)
-    lin_rgb *= exp_gain
-    print(f"[decode] Exposure gain={exp_gain:.3f} (pre-gain white RGB={np.round(white_med_rgb, 3)})")
-
-    # Gentle chroma-neutral check: if white fabric has a tiny residual color cast, balance it slightly
-    post_white_rgb = np.median(lin_rgb[white_m], axis=0)
-    wb_trim = np.mean(post_white_rgb) / np.maximum(post_white_rgb, 1e-4)
-    wb_trim = np.clip(wb_trim, 0.90, 1.12)
-    lin_rgb *= wb_trim[None, None, :]
-    print(f"[decode] Residual white-fabric WB trim={np.round(wb_trim, 4)}")
-
-    srgb_u8 = _linear_to_srgb_u8(lin_rgb)
-    stats = _color_stats(srgb_u8)
+    stats.update(black_level=black, white_level=white)
+    srgb_u8 = _finish(lin_rgb, stats, linear_path, rawpy=False)
     stats["elapsed_sec"] = round(time.perf_counter() - t0, 2)
     stats["gain_map_count"] = len(gain_maps)
     stats["flat_field_applied"] = flat_applied
-    stats["exposure_gain"] = round(float(exp_gain), 4)
-    stats["wb_trim"] = [round(float(x), 4) for x in wb_trim]
     stats["corner_center_ratio_after_gm"] = round(ratio_after_gm, 4)
     return srgb_u8, stats
 
@@ -932,7 +888,7 @@ def main() -> None:
     meta_path = ap.dng_meta
     vis_path = ap.dng_feat_vis
 
-    srgb_u8, color_stats = decode_dng(dng_path)
+    srgb_u8, color_stats = decode_dng(dng_path, ap.dng_linear)
     cv2.imwrite(str(srgb_path), cv2.cvtColor(srgb_u8, cv2.COLOR_RGB2BGR))
     print("[save]", srgb_path, srgb_u8.shape)
     print("[stats]", json.dumps(color_stats, indent=2))
@@ -953,11 +909,9 @@ def main() -> None:
         "feat_shape": list(feat.shape),
         "feat_dtype": str(feat.dtype),
         "feat_scale": 1.0,
-        "downsample_from_default_crop": DOWNSAMPLE,
-        "decode_method": color_stats.get(
-            "decode_backend",
-            "dng_gainmap_cv2_bayer_ea_forwardmatrix1_bradford_srgb_flatfield",
-        ),
+        "downsample_from_default_crop": 1 / color_stats["scale_xy"][0],
+        "decode_method": color_stats["decode_backend"],
+        "linear_path": str(ap.dng_linear),
         "color_stats": color_stats,
         "feat_stats": feat_info,
     }

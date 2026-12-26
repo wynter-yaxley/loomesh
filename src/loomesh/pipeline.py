@@ -18,6 +18,15 @@ from .contracts import PipelineConfig
 from .manifest import SCHEMA, checked_outputs, digest, key_for, publish, read_current, reusable
 from .paths import PACKAGE_DIR, ArtifactPaths, resolve_blender
 
+HELPERS = {
+    "1": ("radiometry",),
+    "2": ("geometry", "io_ply"),
+    "3b": ("warp", "io_ply"),
+    "5a": ("geometry", "warp", "io_ply"),
+    "6a": ("geometry", "warp", "io_ply"),
+}
+REVISIONS = {"1": 2}
+
 
 @dataclass(frozen=True)
 class Stage:
@@ -39,6 +48,12 @@ class Plan:
     python: str
     blender: str
     force: bool
+
+
+def _stage(name, script, needs, names, flags, external):
+    return Stage(
+        name, script + ".py", tuple(needs.split()), names, tuple(flags), external, REVISIONS.get(name, 1)
+    )
 
 
 def plan(
@@ -64,9 +79,9 @@ def plan(
 
     def add(name, script, needs, outputs, flags=(), external=False):
         names = tuple(getattr(ap, k).relative_to(ap.root).as_posix() for k in outputs.split())
-        stages.append(Stage(name, script + ".py", tuple(needs.split()), names, tuple(flags), external))
+        stages.append(_stage(name, script, needs, names, flags, external))
 
-    add("1", "step1_decode_dng", "", "dng_srgb dng_feat dng_meta dng_feat_vis")
+    add("1", "step1_decode_dng", "", "dng_srgb dng_linear dng_feat dng_meta dng_feat_vis")
     add(
         "2",
         "step2_ply_features",
@@ -279,15 +294,7 @@ def _run_locked(task, raw, state):
                 "stage": name,
                 "revision": stage.revision,
                 "script": digest(PACKAGE_DIR / stage.script),
-                "helpers": {
-                    p: digest(PACKAGE_DIR / (p + ".py"))
-                    for p in {
-                        "2": ("geometry", "io_ply"),
-                        "3b": ("warp", "io_ply"),
-                        "5a": ("geometry", "warp", "io_ply"),
-                        "6a": ("geometry", "warp", "io_ply"),
-                    }.get(name, ())
-                },
+                "helpers": {p: digest(PACKAGE_DIR / (p + ".py")) for p in HELPERS.get(name, ())},
                 "backend": backends[stage.blender],
                 "flags": list(stage.flags),
                 "outputs": stage.outputs,

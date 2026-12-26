@@ -98,6 +98,7 @@ class ArtifactPaths:
 
         # Intermediate cache
         self.dng_srgb = self.cache / "dng_srgb.png"
+        self.dng_linear = self.cache / "dng_linear.npy"
         self.dng_feat = self.cache / "dng_feat.npy"
         self.ply_frame = self.cache / "ply_frame.npz"
         self.ply_maps = self.cache / "ply_maps.npz"
