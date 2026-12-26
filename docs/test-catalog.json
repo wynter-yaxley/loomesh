@@ -1,0 +1,384 @@
+{
+  "schema_version": 1,
+  "kind": "acceptance_catalog",
+  "project": "LooMesh",
+  "code_reference": "81d9044",
+  "rules": [
+    "用例 ID 与名称稳定，启用范围由 CI 指定。后续里程碑保持计划状态。",
+    "只将已实现并经负向验证的用例纳入生效清单。每个目标里程碑完成前需逐项对账。",
+    "公共 CI 使用合成数据，私有验收仅在受控环境运行。",
+    "必跑用例缺失、取消、失败、意外跳过或报告不匹配均不能通过。"
+  ],
+  "suites": {
+    "policy": "架构、契约与 CI 自检",
+    "unit": "确定性单元与性质测试",
+    "integration": "文件、进程和跨阶段",
+    "science": "独立科学真值",
+    "package": "分发包安装",
+    "blender": "真实资产导出与回导",
+    "bench": "规模与性能",
+    "private": "受控实物验证"
+  },
+  "cases": [
+    {
+      "milestone": "M0",
+      "suite": "policy",
+      "id": "ARCH-01",
+      "test": "test_import_is_quiet",
+      "fixture": "空工作目录、额外 argv，逐个导入公共模块和已迁移阶段",
+      "acceptance": "无解析参数、写盘、启动进程或导入 bpy、torch 的副作用。旧 3a/3b 在 M2 接入此检查"
+    },
+    {
+      "milestone": "M0",
+      "suite": "policy",
+      "id": "ARCH-02",
+      "test": "test_layers_are_acyclic",
+      "fixture": "扫描项目内 import，另给一份故意逆向依赖和循环的夹具",
+      "acceptance": "真实依赖合规，反例必须被拦截，旧债清单只减不增"
+    },
+    {
+      "milestone": "M0",
+      "suite": "policy",
+      "id": "CI-01",
+      "test": "test_required_jobs_cannot_skip",
+      "fixture": "构造任务成功、缺失、取消、必跑 SKIP、零收集、重复结果、错误提交等报告",
+      "acceptance": "仅当预期集合完整且全部通过才可放行。选跑缺环境有明确 SKIP 原因"
+    },
+    {
+      "milestone": "M0",
+      "suite": "policy",
+      "id": "CI-02",
+      "test": "test_public_artifacts_clean",
+      "fixture": "向模拟报告、压缩包和图片元数据埋入本机标识、路径及原片",
+      "acceptance": "发布白名单拒绝这些字段和文件。真实图片另做像素内容人工审查"
+    },
+    {
+      "milestone": "M0",
+      "suite": "package",
+      "id": "PKG-01",
+      "test": "test_installed_wheel_cli",
+      "fixture": "构建 wheel，在源码目录外的空环境安装，执行导入、帮助、全参数 dry-run",
+      "acceptance": "版本与项目元数据一致，入口可用，基础环境无 Blender 或 torch，预演不写目录"
+    },
+    {
+      "milestone": "M0",
+      "suite": "unit",
+      "id": "GEO-01",
+      "test": "test_pca_round_trip",
+      "fixture": "长短轴不等的平面加浮雕，固定种子施加旋转和平移",
+      "acceptance": "基正交、行列式为正，逆投影误差在 float64 夹具预算内。近等特征值只比较子空间"
+    },
+    {
+      "milestone": "M0",
+      "suite": "unit",
+      "id": "GEO-02",
+      "test": "test_uv_pixel_centers",
+      "fixture": "奇偶尺寸、四角、最后一行列、非整数超采样倍率、色块棋盘",
+      "acceptance": "UV 正反变换符合像素中心约定，v 轴翻转一次，边界无半像素漂移"
+    },
+    {
+      "milestone": "M0",
+      "suite": "unit",
+      "id": "GEO-03",
+      "test": "test_normal_inverse_transpose",
+      "fixture": "斜面 f=0.2u−0.3v，法线按解析式构造，增加非单位输入",
+      "acceptance": "展平后单位法线指向 +w，u、v 符号正确，零向量按明示策略处理"
+    },
+    {
+      "milestone": "M1",
+      "suite": "unit",
+      "id": "PLY-01",
+      "test": "test_rgb_27_preserves_tail",
+      "fixture": "标准 XYZ、法线、RGB，加三角面、四边面、注释及尾部字节",
+      "acceptance": "仅 RGB 可变，其他属性与顶点后的全部字节完全相同，独立解析索引"
+    },
+    {
+      "milestone": "M1",
+      "suite": "unit",
+      "id": "PLY-02",
+      "test": "test_no_rgb_24_adds_color",
+      "fixture": "3 个无 RGB 顶点，每个 24 B，面索引 [0,1,2]",
+      "acceptance": "补写三项 uchar 及对应头，顶点区增加 9 B，面索引与尾部原样保留"
+    },
+    {
+      "milestone": "M1",
+      "suite": "unit",
+      "id": "PLY-03",
+      "test": "test_rgba_28_and_extra_fields",
+      "fixture": "RGBA 28 B、属性换序、附加强度字段与双精度坐标",
+      "acceptance": "按字段名定位，alpha、未知字段、几何位模式保持，展平结果保留输入坐标精度"
+    },
+    {
+      "milestone": "M1",
+      "suite": "unit",
+      "id": "PLY-04",
+      "test": "test_reject_bad_layout",
+      "fixture": "截断顶点或面、重复属性、偏移异常、部分颜色、未知编码、缺必需法线",
+      "acceptance": "按声明支持集解析或清晰拒绝，失败不改原件也不替换旧成品"
+    },
+    {
+      "milestone": "M1",
+      "suite": "unit",
+      "id": "PLY-05",
+      "test": "test_chunk_boundaries",
+      "fixture": "同一输入用块长 1、质数、整除和跨最后一块，包含无面元素的点云",
+      "acceptance": "离散输出完全一致。无面输入可上色，要求面的步骤提前说明限制"
+    },
+    {
+      "milestone": "M1",
+      "suite": "integration",
+      "id": "IO-01",
+      "test": "test_failure_is_not_published",
+      "fixture": "写到第二块时注入异常，随后模拟进程中断和旧文件残留",
+      "acceptance": "旧有效版本可读，新运行没有成功清单，重试不会把半成品当缓存"
+    },
+    {
+      "milestone": "M1",
+      "suite": "integration",
+      "id": "IO-02",
+      "test": "test_path_alias_rejected",
+      "fixture": "输入输出同路径、大小写等价路径、可支持的链接别名和并发同目标",
+      "acceptance": "在打开写句柄前拒绝覆盖原件，同目标并发作业隔离或明确拒绝"
+    },
+    {
+      "milestone": "M2",
+      "suite": "integration",
+      "id": "CLI-01",
+      "test": "test_override_propagates",
+      "fixture": "默认扫描与外部覆盖文件同时存在，路径含空格和中文",
+      "acceptance": "2、3b、4、5a、5b、6a、6b 的输入与命名来自同一计划，资产和报告无跨源混用"
+    },
+    {
+      "milestone": "M2",
+      "suite": "integration",
+      "id": "CLI-02",
+      "test": "test_flatten_dependency_closure",
+      "fixture": "空目录仅请求 flatten，再与 assets 同时请求",
+      "acceptance": "展平具备当次 albedo 和 roughness，共享阶段只执行一次，单独展平不触发普通版打包"
+    },
+    {
+      "milestone": "M2",
+      "suite": "integration",
+      "id": "CLI-03",
+      "test": "test_skip_rejects_stale_cache",
+      "fixture": "同文件名换内容、不同文件同尺寸、换 λ₂、网格间距、算法版本或篡改缓存",
+      "acceptance": "受影响后代失效，未受影响阶段复用。显式跳步缺有效输入时失败并说明原因"
+    },
+    {
+      "milestone": "M2",
+      "suite": "integration",
+      "id": "CLI-04",
+      "test": "test_api_cli_step_parity",
+      "fixture": "同一小样分别经 Python API、CLI 和保留的单步脚本，含 dry-run",
+      "acceptance": "解析结果、依赖、目标、默认参数及产物语义一致，预演无副作用"
+    },
+    {
+      "milestone": "M2",
+      "suite": "unit",
+      "id": "CLI-05",
+      "test": "test_lam2_validation",
+      "fixture": "传入 1、4、8、负数、零、NaN、Inf，含显式扫描多个候选",
+      "acceptance": "任意有限正值按指定值求解一次，非法值提前拒绝，扫描模式单独启用并记录"
+    },
+    {
+      "milestone": "M2",
+      "suite": "integration",
+      "id": "CLI-06",
+      "test": "test_blender_failure_propagates",
+      "fixture": "模拟 Blender 非零退出、返回零但无本轮报告、上次 GLB 尚在",
+      "acceptance": "全部失败，保留出错阶段和原因，调度不打印成功，不发布旧资产"
+    },
+    {
+      "milestone": "M2",
+      "suite": "integration",
+      "id": "CLI-07",
+      "test": "test_clean_and_resumed_runs_agree",
+      "fixture": "全新运行、从中断恢复、强制重算，另以 python -O 测错误输入",
+      "acceptance": "缓存命中可解释，产物语义一致，生产校验在优化模式仍有效"
+    },
+    {
+      "milestone": "M2",
+      "suite": "policy",
+      "id": "CFG-01",
+      "test": "test_config_contract_parity",
+      "fixture": "比较配置定义、CLI 帮助、默认配置示例、清单参数及中文英文参数表",
+      "acceptance": "名称、单位、默认值、范围一致，未知键显式报错或经版本迁移"
+    },
+    {
+      "milestone": "M3",
+      "suite": "unit",
+      "id": "RAW-01",
+      "test": "test_decode_dispatch",
+      "fixture": "元数据覆盖 RGGB、GBRG、大小端、压缩、多条带和 SubIFD",
+      "acceptance": "仅在全部前提满足时进入专用解码，其他走支持的后端或明确报错"
+    },
+    {
+      "milestone": "M3",
+      "suite": "unit",
+      "id": "RAW-02",
+      "test": "test_no_neutral_reference",
+      "fixture": "高饱和纯色、深色、平坦亮度、极少中性像素和过曝",
+      "acceptance": "曝光和白平衡有限，依据不足回退或标记不可校准，禁止 NaN 静默转黑图"
+    },
+    {
+      "milestone": "M3",
+      "suite": "unit",
+      "id": "RAW-03",
+      "test": "test_linear_color_and_scale",
+      "fixture": "已知线性灰阶和彩块，两后端设置不同裁切与缩放",
+      "acceptance": "输出位深、裁切、实际比例和色彩空间记录准确，高精度路径无中途 8-bit 量化"
+    },
+    {
+      "milestone": "M3",
+      "suite": "unit",
+      "id": "MAP-01",
+      "test": "test_flow_homography_order",
+      "fixture": "坐标渐变图叠加非平移单应矩阵与非恒定位移，含分母近零和越界",
+      "acceptance": "先加 PLY 位移再投影。颜色、贴图、遮罩一致，非法点有有效性掩码和计数"
+    },
+    {
+      "milestone": "M3",
+      "suite": "science",
+      "id": "REG-01",
+      "test": "test_heldout_registration",
+      "fixture": "独立生成不对称花纹的光学与几何特征，旋转、反射、仿射和透视变换",
+      "acceptance": "报告独立标记点误差中位数、P95、最大值、覆盖率与手性，满足对应夹具预算"
+    },
+    {
+      "milestone": "M3",
+      "suite": "science",
+      "id": "REG-02",
+      "test": "test_reject_degenerate_rbf",
+      "fixture": "0、1、2 个块、重复点、共线点、局部覆盖极低、异常位移",
+      "acceptance": "不足时有可靠 H 才回退且位移清零，否则明确失败，后续所有消费者遵循选择"
+    },
+    {
+      "milestone": "M3",
+      "suite": "science",
+      "id": "REG-03",
+      "test": "test_deformation_must_improve",
+      "fixture": "有无真实形变的配对输入，加入错配、低重叠和近对称歧义",
+      "acceptance": "检查留出误差、覆盖率、局部 Jacobian。退化不启用 RBF，歧义可拒绝"
+    },
+    {
+      "milestone": "M3",
+      "suite": "science",
+      "id": "TPS-01",
+      "test": "test_wrinkle_and_stitch_truth",
+      "fixture": "解析正弦褶皱叠加已知高斯针脚，提供独立真值掩码与留出底布",
+      "acceptance": "报告留出底布残差和针脚高度、体积、峰位误差，同时满足双重预算"
+    },
+    {
+      "milestone": "M3",
+      "suite": "science",
+      "id": "TPS-02",
+      "test": "test_mask_holes_and_noise",
+      "fixture": "闭环图案、真实镂空、边缘针脚、分区噪声、近空或全满掩码",
+      "acceptance": "统计锚点污染和覆盖率，区分填洞效果，锚点不足时拒绝或降级，无空数组异常"
+    },
+    {
+      "milestone": "M3",
+      "suite": "science",
+      "id": "TPS-03",
+      "test": "test_resolution_invariance",
+      "fixture": "以不同 mm/px 表示同一物理表面，改变拟合网格和分块",
+      "acceptance": "比较共同物理坐标下的误差，参数单位可追溯，分辨率变化不应静默改变规定尺度"
+    },
+    {
+      "milestone": "M3",
+      "suite": "integration",
+      "id": "PIPE-01",
+      "test": "test_synthetic_pipeline",
+      "fixture": "从合成显影结果和小型真实二进制 PLY 进入生产流程，经配准、上色、展平至贴图",
+      "acceptance": "除相机解码和 Blender 外不替换算法，检查几何、颜色、遮罩、清单与错误回退"
+    },
+    {
+      "milestone": "M4",
+      "suite": "package",
+      "id": "PKG-02",
+      "test": "test_sdist_to_wheel",
+      "fixture": "在干净目录从 sdist 重建 wheel，另测直接构建 wheel",
+      "acceptance": "两种安装均能从仓库外运行小型流程。包中无私有数据，单步脚本可定位"
+    },
+    {
+      "milestone": "M4",
+      "suite": "blender",
+      "id": "GLB-01",
+      "test": "test_gltf_semantics",
+      "fixture": "小型与中型网格，另构造缺材质、缺 UV、错误量纲和法线贴图反向的反例",
+      "acceptance": "验证器零错误，核对三角形、包围盒、米制、材质通道、贴图与 UV，无固定顶点下限"
+    },
+    {
+      "milestone": "M4",
+      "suite": "blender",
+      "id": "GLB-02",
+      "test": "test_blender_roundtrip",
+      "fixture": "真实 Blender 无头导出两个版本，清空后回导，移走外部贴图再开 blend",
+      "acceptance": "检查自包含、贴图连接、已知方向光与四角颜色标识，再注入脚本异常确认非零退出"
+    },
+    {
+      "milestone": "M4",
+      "suite": "bench",
+      "id": "PERF-01",
+      "test": "test_scaling_and_peak_memory",
+      "fixture": "固定栅格逐级增加点数，再固定点数提高栅格分辨率，冷、热缓存分测",
+      "acceptance": "计时、进程树峰值内存、临时盘、吞吐与精度同时记录，能区分点数和像素数成本"
+    },
+    {
+      "milestone": "M4",
+      "suite": "bench",
+      "id": "PERF-02",
+      "test": "test_repeat_and_recover",
+      "fixture": "同一进程反复运行 API，另做 CLI 独立进程对照，含失败重试",
+      "acceptance": "检查文件句柄、memmap 释放、稳定期内存趋势与工作区残留，重复异常才升级"
+    },
+    {
+      "milestone": "M4",
+      "suite": "private",
+      "id": "REAL-01",
+      "test": "test_camera_scan_regression",
+      "fixture": "两件现有作品从原始 DNG 与 PLY 独立重跑，再加新设备留出件",
+      "acceptance": "逐件对比已冻结基线、人工独立地标、针脚剖面和 QA，结果限定到实际验证的设备与作品"
+    },
+    {
+      "milestone": "M4",
+      "suite": "private",
+      "id": "REAL-02",
+      "test": "test_repeatability_transfer",
+      "fixture": "同一作品重复拍摄或重复扫描，按作品或设备分组留出",
+      "acceptance": "按组报告失败率、重复性、标注误差和适用范围，禁止以同件切片代替独立泛化"
+    },
+    {
+      "milestone": "M5",
+      "suite": "science",
+      "id": "PBR-01",
+      "test": "test_cloth_only_denoising",
+      "fixture": "底布局部强噪声，针脚和边界保护带，保留原法线作对照",
+      "acceptance": "保护区域像素完全一致，底布法线角误差下降，科研 PLY 不变"
+    },
+    {
+      "milestone": "M5",
+      "suite": "science",
+      "id": "PBR-02",
+      "test": "test_illumination_compensation",
+      "fixture": "已知平滑光场、彩色底布、真实纹样和阴影叠加",
+      "acceptance": "仅派生展示贴图变化，测光照残差、色偏及边界光晕，补偿场与原始显影可分开追溯"
+    },
+    {
+      "milestone": "M5",
+      "suite": "integration",
+      "id": "WEB-01",
+      "test": "test_portable_glb",
+      "fixture": "纯 Python 与 Blender 输出同一网格，目标 WebGL 查看器加载",
+      "acceptance": "核对尺寸和材质语义，记录大小、解码时间、显存与细节损失，压缩版可选"
+    },
+    {
+      "milestone": "M6",
+      "suite": "science",
+      "id": "EXT-01",
+      "test": "test_new_materials_and_anisotropy",
+      "fixture": "留出深色与多色织物，已知角度线束及低置信度区域",
+      "acceptance": "分组报告分割与高度误差，方向按 180° 周期比较，低置信度回退，基础安装无 AI 依赖"
+    }
+  ]
+}
