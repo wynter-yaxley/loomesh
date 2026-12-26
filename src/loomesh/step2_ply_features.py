@@ -7,10 +7,12 @@ from scipy.ndimage import gaussian_filter, binary_closing, binary_erosion
 
 try:
     from .geometry import pca_frame
+    from .io_ply import vertex_layout
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import pca_frame
+    from io_ply import vertex_layout
     from paths import ArtifactPaths
 
 MM_PER_PX = 0.15
@@ -24,56 +26,6 @@ SIGMA_HEIGHT_CHECK_MM = 3.0
 SIGMA_HEIGHT_WIDE_MM = 5.0
 SIGMA_NORMAL_MM = 2.0    # ~13.3 px high-pass cutoff for local normals
 ERODE_MM = 2.0           # ~13 px inward margin to avoid cloth-edge artifacts
-
-PLY_TYPE_MAP = {
-    "char": "i1", "int8": "i1",
-    "uchar": "u1", "uint8": "u1",
-    "short": "i2", "int16": "i2",
-    "ushort": "u2", "uint16": "u2",
-    "int": "i4", "int32": "i4",
-    "uint": "u4", "uint32": "u4",
-    "float": "f4", "float32": "f4",
-    "double": "f8", "float64": "f8",
-}
-
-
-def parse_ply_vertex_layout(path: Path):
-    """Parse binary_little_endian PLY header to get vertex count, dtype, and data offset."""
-    n_verts = None
-    in_vertex = False
-    is_little = False
-    props = []
-    with open(path, "rb") as f:
-        while True:
-            line_b = f.readline()
-            if not line_b:
-                raise ValueError("Unexpected EOF before end_header")
-            line = line_b.decode("ascii").strip()
-            if line == "end_header":
-                data_offset = f.tell()
-                break
-            parts = line.split()
-            if not parts:
-                continue
-            if parts[0] == "format":
-                if parts[1] != "binary_little_endian":
-                    raise ValueError(f"Unsupported PLY format: {line}")
-                is_little = True
-            elif parts[0] == "element":
-                if parts[1] == "vertex":
-                    n_verts = int(parts[2])
-                    in_vertex = True
-                else:
-                    in_vertex = False
-            elif parts[0] == "property" and in_vertex:
-                if parts[1] == "list":
-                    raise ValueError(f"List property not supported for vertex: {line}")
-                t_code = "<" + PLY_TYPE_MAP[parts[1]]
-                props.append((parts[2], t_code))
-    if not is_little or n_verts is None or not props:
-        raise ValueError("Failed to parse valid binary_little_endian vertex layout")
-    return n_verts, np.dtype(props), data_offset
-
 
 def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> np.ndarray:
     num = gaussian_filter(arr * mask_f, sigma=sigma, mode="nearest")
@@ -109,7 +61,7 @@ def main():
     t0 = time.perf_counter()
 
     # 1. Parse header & memory-map vertices
-    n_verts, v_dtype, data_offset = parse_ply_vertex_layout(ply_path)
+    n_verts, v_dtype, data_offset = vertex_layout(ply_path)
     verts = np.memmap(ply_path, dtype=v_dtype, mode="r", offset=data_offset, shape=(n_verts,))
     t_map = time.perf_counter()
     print(f"PLY vertices={n_verts:,}, dtype_size={v_dtype.itemsize}B, data_offset={data_offset} ({t_map - t0:.2f}s)")

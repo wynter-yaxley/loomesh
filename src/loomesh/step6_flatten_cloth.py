@@ -25,10 +25,12 @@ from scipy.sparse.linalg import spsolve
 
 try:
     from .geometry import flatten_normals, pixel_uv
+    from .io_ply import atomic_output, inspect_ply
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import flatten_normals, pixel_uv
+    from io_ply import atomic_output, inspect_ply
     from paths import ArtifactPaths
 
 # Flattening parameters (tuned via sweep on 257x234 TPS grid)
@@ -44,60 +46,6 @@ TPS_LAM1 = 1e-4
 MESH_STEP = 4
 CHUNK_SIZE = 2_000_000
 HEIGHT_PRE_SIGMA_PX = 1.0
-
-PLY_TYPE_MAP = {
-    "char": "i1", "int8": "i1",
-    "uchar": "u1", "uint8": "u1",
-    "short": "i2", "int16": "i2",
-    "ushort": "u2", "uint16": "u2",
-    "int": "i4", "int32": "i4",
-    "uint": "u4", "uint32": "u4",
-    "float": "f4", "float32": "f4",
-    "double": "f8", "float64": "f8",
-}
-
-
-def parse_ply_layout(path: Path):
-    n_verts = None
-    n_faces = None
-    in_vertex = False
-    is_little = False
-    props = []
-    header_chunks = []
-    with open(path, "rb") as f:
-        while True:
-            line_b = f.readline()
-            if not line_b:
-                raise ValueError("Unexpected EOF before end_header")
-            header_chunks.append(line_b)
-            line = line_b.decode("ascii").strip()
-            if line == "end_header":
-                data_offset = f.tell()
-                break
-            parts = line.split()
-            if not parts:
-                continue
-            if parts[0] == "format":
-                if parts[1] != "binary_little_endian":
-                    raise ValueError(f"Unsupported PLY format: {line}")
-                is_little = True
-            elif parts[0] == "element":
-                if parts[1] == "vertex":
-                    n_verts = int(parts[2])
-                    in_vertex = True
-                elif parts[1] == "face":
-                    n_faces = int(parts[2])
-                    in_vertex = False
-                else:
-                    in_vertex = False
-            elif parts[0] == "property" and in_vertex:
-                if parts[1] == "list":
-                    raise ValueError(f"List property not supported for vertex: {line}")
-                props.append((parts[2], "<" + PLY_TYPE_MAP[parts[1]]))
-    if not is_little or n_verts is None or not props:
-        raise ValueError("Failed to parse valid binary_little_endian PLY layout")
-    return n_verts, n_faces, np.dtype(props), data_offset, b"".join(header_chunks)
-
 
 def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> np.ndarray:
     num = gaussian_filter(arr * mask_f, sigma=sigma, mode="nearest")
@@ -395,7 +343,9 @@ def main() -> None:
 
     # 4. Stream full 9M-vertex colored PLY: flatten positions, inverse-transpose normals, aggregate N'_high
     t_ply = time.perf_counter()
-    n_verts, n_faces, v_dtype, data_offset, header_bytes = parse_ply_layout(SRC_PLY)
+    layout = inspect_ply(SRC_PLY)
+    n_verts, n_faces, v_dtype = layout.n_verts, layout.n_faces, layout.dtype
+    header_bytes, data_offset = layout.header, len(layout.header)
     src_size = SRC_PLY.stat().st_size
     face_offset = data_offset + n_verts * v_dtype.itemsize
     print(f"[PLY] Streaming {n_verts:,} verts, {n_faces:,} faces from {SRC_PLY.name} ({src_size:,} B)...", flush=True)
@@ -416,72 +366,74 @@ def main() -> None:
     sum_nw = np.zeros(n_pix, dtype=np.float64)
 
     verts_in = np.memmap(SRC_PLY, dtype=v_dtype, mode="r", offset=data_offset, shape=(n_verts,))
-    with open(OUT_PLY, "wb") as fout:
-        fout.write(header_bytes)
-        for start in range(0, n_verts, CHUNK_SIZE):
-            end = min(start + CHUNK_SIZE, n_verts)
-            vc = verts_in[start:end]
-            out_chunk = np.array(vc, copy=True)
+    with atomic_output(SRC_PLY, OUT_PLY) as staged:
+        with open(staged, "wb") as fout:
+            fout.write(header_bytes)
+            for start in range(0, n_verts, CHUNK_SIZE):
+                end = min(start + CHUNK_SIZE, n_verts)
+                vc = verts_in[start:end]
+                out_chunk = np.array(vc, copy=True)
 
-            # Local (u, v) coordinates
-            dx = vc["x"].astype(np.float64) - origin[0]
-            dy = vc["y"].astype(np.float64) - origin[1]
-            dz = vc["z"].astype(np.float64) - origin[2]
-            u = dx * eu[0] + dy * eu[1] + dz * eu[2]
-            v = dx * ev[0] + dy * ev[1] + dz * ev[2]
+                # Local (u, v) coordinates
+                dx = vc["x"].astype(np.float64) - origin[0]
+                dy = vc["y"].astype(np.float64) - origin[1]
+                dz = vc["z"].astype(np.float64) - origin[2]
+                u = dx * eu[0] + dy * eu[1] + dz * eu[2]
+                v = dx * ev[0] + dy * ev[1] + dz * ev[2]
 
-            col_f = (u - u_min) * (1.0 / mm_per_px)
-            row_f = (v_max - v) * (1.0 / mm_per_px)
+                col_f = (u - u_min) * (1.0 / mm_per_px)
+                row_f = (v_max - v) * (1.0 / mm_per_px)
 
-            # Bilinear sample f, fu, fv
-            f_s = bilinear_sample_f32(f_full, col_f, row_f).astype(np.float64)
-            fu_s = bilinear_sample_f32(fu, col_f, row_f).astype(np.float64)
-            fv_s = bilinear_sample_f32(fv, col_f, row_f).astype(np.float64)
+                # Bilinear sample f, fu, fv
+                f_s = bilinear_sample_f32(f_full, col_f, row_f).astype(np.float64)
+                fu_s = bilinear_sample_f32(fu, col_f, row_f).astype(np.float64)
+                fv_s = bilinear_sample_f32(fv, col_f, row_f).astype(np.float64)
 
-            # Flatten position: p' = p - f * e_w (exact, zero round-trip error in u, v!)
-            out_chunk["x"] = (vc["x"].astype(np.float64) - f_s * ew[0]).astype(np.float32)
-            out_chunk["y"] = (vc["y"].astype(np.float64) - f_s * ew[1]).astype(np.float32)
-            out_chunk["z"] = (vc["z"].astype(np.float64) - f_s * ew[2]).astype(np.float32)
+                # Flatten position: p' = p - f * e_w (exact, zero round-trip error in u, v!)
+                out_chunk["x"] = (vc["x"].astype(np.float64) - f_s * ew[0])
+                out_chunk["y"] = (vc["y"].astype(np.float64) - f_s * ew[1])
+                out_chunk["z"] = (vc["z"].astype(np.float64) - f_s * ew[2])
 
-            # Inverse-transpose normal correction in local frame:
-            # nu' = nu + fu * nw, nv' = nv + fv * nw, nw' = nw
-            nx = vc["nx"].astype(np.float64)
-            ny = vc["ny"].astype(np.float64)
-            nz = vc["nz"].astype(np.float64)
-            nu = nx * eu[0] + ny * eu[1] + nz * eu[2]
-            nv = nx * ev[0] + ny * ev[1] + nz * ev[2]
-            nw = nx * ew[0] + ny * ew[1] + nz * ew[2]
+                # Inverse-transpose normal correction in local frame:
+                # nu' = nu + fu * nw, nv' = nv + fv * nw, nw' = nw
+                nx = vc["nx"].astype(np.float64)
+                ny = vc["ny"].astype(np.float64)
+                nz = vc["nz"].astype(np.float64)
+                nu = nx * eu[0] + ny * eu[1] + nz * eu[2]
+                nv = nx * ev[0] + ny * ev[1] + nz * ev[2]
+                nw = nx * ew[0] + ny * ew[1] + nz * ew[2]
 
-            nu_p, nv_p, nw_p = flatten_normals(nu, nv, nw, fu_s, fv_s)
+                nu_p, nv_p, nw_p = flatten_normals(nu, nv, nw, fu_s, fv_s)
 
-            out_chunk["nx"] = (nu_p * eu[0] + nv_p * ev[0] + nw_p * ew[0]).astype(np.float32)
-            out_chunk["ny"] = (nu_p * eu[1] + nv_p * ev[1] + nw_p * ew[1]).astype(np.float32)
-            out_chunk["nz"] = (nu_p * eu[2] + nv_p * ev[2] + nw_p * ew[2]).astype(np.float32)
+                out_chunk["nx"] = (nu_p * eu[0] + nv_p * ev[0] + nw_p * ew[0])
+                out_chunk["ny"] = (nu_p * eu[1] + nv_p * ev[1] + nw_p * ew[1])
+                out_chunk["nz"] = (nu_p * eu[2] + nv_p * ev[2] + nw_p * ew[2])
 
-            fout.write(out_chunk.tobytes())
+                fout.write(out_chunk.tobytes())
 
-            # Aggregate flattened local normals onto 2052x1867 grid for normal_flat.png
-            col_i = np.clip(np.rint(col_f).astype(np.int32), 0, W_p - 1)
-            row_i = np.clip(np.rint(row_f).astype(np.int32), 0, H_p - 1)
-            gidx = row_i * W_p + col_i
-            cnt_n += np.bincount(gidx, minlength=n_pix).astype(np.int32)
-            sum_nu += np.bincount(gidx, weights=nu_p, minlength=n_pix)
-            sum_nv += np.bincount(gidx, weights=nv_p, minlength=n_pix)
-            sum_nw += np.bincount(gidx, weights=nw_p, minlength=n_pix)
+                # Aggregate flattened local normals onto 2052x1867 grid for normal_flat.png
+                col_i = np.clip(np.rint(col_f).astype(np.int32), 0, W_p - 1)
+                row_i = np.clip(np.rint(row_f).astype(np.int32), 0, H_p - 1)
+                gidx = row_i * W_p + col_i
+                cnt_n += np.bincount(gidx, minlength=n_pix).astype(np.int32)
+                sum_nu += np.bincount(gidx, weights=nu_p, minlength=n_pix)
+                sum_nv += np.bincount(gidx, weights=nv_p, minlength=n_pix)
+                sum_nw += np.bincount(gidx, weights=nw_p, minlength=n_pix)
 
-        # Copy exact face block verbatim
-        with open(SRC_PLY, "rb") as fin:
-            fin.seek(face_offset)
-            buf_sz = 64 * 1024 * 1024
-            while True:
-                buf = fin.read(buf_sz)
-                if not buf:
-                    break
-                fout.write(buf)
+            # Copy exact face block verbatim
+            with open(SRC_PLY, "rb") as fin:
+                fin.seek(face_offset)
+                buf_sz = 64 * 1024 * 1024
+                while True:
+                    buf = fin.read(buf_sz)
+                    if not buf:
+                        break
+                    fout.write(buf)
 
+        if staged.stat().st_size != src_size:
+            raise ValueError("Flattened PLY size mismatch")
     del verts_in
     out_size = OUT_PLY.stat().st_size
-    assert out_size == src_size, f"PLY byte size mismatch! out={out_size:,} vs src={src_size:,}"
     print(f"[PLY] Wrote {OUT_PLY} ({out_size:,} B == src EXACT!) in {time.perf_counter()-t_ply:.2f}s", flush=True)
 
     # Finalize aggregated high-res flattened normals N'_high

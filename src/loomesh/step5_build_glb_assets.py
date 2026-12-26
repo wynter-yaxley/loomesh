@@ -24,10 +24,12 @@ from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filte
 
 try:
     from .geometry import pixel_uv
+    from .io_ply import vertex_layout
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import pixel_uv
+    from io_ply import vertex_layout
     from paths import ArtifactPaths
 
 
@@ -41,54 +43,6 @@ HEIGHT_PRE_SIGMA_PX = 1.0  # remove 1px speckle (0.15 mm), preserve all folds & 
 ROUGH_CLOTH = 0.88
 ROUGH_SILK = 0.48
 ROUGH_SMOOTH_SIGMA_PX = 0.8
-
-PLY_TYPE_MAP = {
-    "char": "i1", "int8": "i1",
-    "uchar": "u1", "uint8": "u1",
-    "short": "i2", "int16": "i2",
-    "ushort": "u2", "uint16": "u2",
-    "int": "i4", "int32": "i4",
-    "uint": "u4", "uint32": "u4",
-    "float": "f4", "float32": "f4",
-    "double": "f8", "float64": "f8",
-}
-
-
-def parse_ply_vertex_layout(path: Path):
-    n_verts = None
-    in_vertex = False
-    is_little = False
-    props = []
-    with open(path, "rb") as f:
-        while True:
-            line_b = f.readline()
-            if not line_b:
-                raise ValueError("Unexpected EOF before end_header")
-            line = line_b.decode("ascii").strip()
-            if line == "end_header":
-                data_offset = f.tell()
-                break
-            parts = line.split()
-            if not parts:
-                continue
-            if parts[0] == "format":
-                if parts[1] != "binary_little_endian":
-                    raise ValueError(f"Unsupported PLY format: {line}")
-                is_little = True
-            elif parts[0] == "element":
-                if parts[1] == "vertex":
-                    n_verts = int(parts[2])
-                    in_vertex = True
-                else:
-                    in_vertex = False
-            elif parts[0] == "property" and in_vertex:
-                if parts[1] == "list":
-                    raise ValueError(f"List property not supported for vertex: {line}")
-                props.append((parts[2], "<" + PLY_TYPE_MAP[parts[1]]))
-    if not is_little or n_verts is None or not props:
-        raise ValueError("Failed to parse valid binary_little_endian vertex layout")
-    return n_verts, np.dtype(props), data_offset
-
 
 def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> np.ndarray:
     num = gaussian_filter(arr * mask_f, sigma=sigma, mode="nearest")
@@ -182,7 +136,7 @@ def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 
 def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w: int) -> tuple[np.ndarray, np.ndarray]:
     """Aggregate full 9M-vertex normals from the raw PLY scan onto PLY local (u, v, w) grid."""
     t0 = time.perf_counter()
-    n_verts, v_dtype, data_offset = parse_ply_vertex_layout(PLY_PATH)
+    n_verts, v_dtype, data_offset = vertex_layout(PLY_PATH)
     verts = np.memmap(PLY_PATH, dtype=v_dtype, mode="r", offset=data_offset, shape=(n_verts,))
 
     origin_f32 = frame["origin"].astype(np.float32)
