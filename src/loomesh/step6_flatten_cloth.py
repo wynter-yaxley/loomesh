@@ -18,19 +18,17 @@ import time
 from pathlib import Path
 
 import cv2
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.colors import TwoSlopeNorm
 import numpy as np
 from scipy import sparse
 from scipy.ndimage import binary_closing, gaussian_filter
 from scipy.sparse.linalg import spsolve
 
 try:
+    from .geometry import flatten_normals, pixel_uv
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from geometry import flatten_normals, pixel_uv
     from paths import ArtifactPaths
 
 # Flattening parameters (tuned via sweep on 257x234 TPS grid)
@@ -224,6 +222,10 @@ def downsample_weighted(arr: np.ndarray, mask: np.ndarray, step: int) -> tuple[n
 
 
 def main() -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import TwoSlopeNorm
     p = argparse.ArgumentParser(description="Step 6a: Flatten macro cloth wrinkles and build flat PBR assets")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--lam2", type=float, default=TPS_LAM2_CHOSEN, help="Chosen biharmonic TPS smoothness lam2")
@@ -450,16 +452,8 @@ def main() -> None:
             nv = nx * ev[0] + ny * ev[1] + nz * ev[2]
             nw = nx * ew[0] + ny * ew[1] + nz * ew[2]
 
-            nu_p = nu + fu_s * nw
-            nv_p = nv + fv_s * nw
-            nw_p = nw
-            n_len = np.sqrt(nu_p * nu_p + nv_p * nv_p + nw_p * nw_p)
-            good_n = n_len > 1e-12
-            nu_p[good_n] /= n_len[good_n]
-            nv_p[good_n] /= n_len[good_n]
-            nw_p[good_n] /= n_len[good_n]
+            nu_p, nv_p, nw_p = flatten_normals(nu, nv, nw, fu_s, fv_s)
 
-            # Transform corrected normal back to world frame (preserving original orientation for winding)
             out_chunk["nx"] = (nu_p * eu[0] + nv_p * ev[0] + nw_p * ew[0]).astype(np.float32)
             out_chunk["ny"] = (nu_p * eu[1] + nv_p * ev[1] + nw_p * ew[1]).astype(np.float32)
             out_chunk["nz"] = (nu_p * eu[2] + nv_p * ev[2] + nw_p * ew[2]).astype(np.float32)
@@ -582,9 +576,7 @@ def main() -> None:
     col_v = cc_s.ravel()[used_ids].astype(np.float32)
     row_v = rr_s.ravel()[used_ids].astype(np.float32)
 
-    u_uv = (col_v + 0.5) / float(W_p)
-    v_uv = 1.0 - (row_v + 0.5) / float(H_p)
-    uvs = np.stack([u_uv, v_uv], axis=1).astype(np.float32)
+    uvs = pixel_uv(col_v, row_v, W_p, H_p)
 
     cx_emb = float(col_v.mean())
     cy_emb = float(row_v.mean())

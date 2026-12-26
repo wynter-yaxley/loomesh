@@ -13,9 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-import bpy
 import numpy as np
-from mathutils import Matrix, Vector
 
 
 # Compact 5x7 uppercase/symbol bitmap font (no PIL dependency inside Blender)
@@ -556,6 +554,9 @@ def stitch_2x2(panel_paths: list[tuple[Path, str]], out_path: Path, pw: int, ph:
 
 
 def main() -> None:
+    global bpy, Matrix, Vector
+    import bpy
+    from mathutils import Matrix, Vector
     t_total = time.perf_counter()
     args = parse_args()
     ap = ArtifactPaths(args.artifact_dir)

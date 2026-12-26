@@ -14,22 +14,13 @@ import tempfile
 import time
 from pathlib import Path
 
-import bpy
 import numpy as np
-from mathutils import Vector
 
 try:
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from paths import ArtifactPaths
-
-_DEFAULT_AP = ArtifactPaths()
-GLB_OUT = _DEFAULT_AP.flattened_glb
-BLEND_OUT = _DEFAULT_AP.flattened_blend
-RENDER_OUT = _DEFAULT_AP.flattened_glb_render_check
-REPORT_OUT = _DEFAULT_AP.flattened_glb_verify_report
-
 
 def parse_args() -> argparse.Namespace:
     argv = sys.argv
@@ -373,6 +364,9 @@ def inspect_imported_scene() -> dict:
 
 
 def main() -> None:
+    global bpy, Vector
+    import bpy
+    from mathutils import Vector
     global GLB_OUT, BLEND_OUT, RENDER_OUT, REPORT_OUT
     args = parse_args()
     ap = ArtifactPaths(args.artifact_dir)

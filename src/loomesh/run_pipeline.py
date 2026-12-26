@@ -1,4 +1,4 @@
-﻿"""One-click serial pipeline runner for LooMesh DNG-to-PLY color mapping."""
+"""One-click serial pipeline runner for LooMesh DNG-to-PLY color mapping."""
 
 from __future__ import annotations
 
@@ -45,7 +45,9 @@ def run_cmd(label: str, cmd: list[str], cwd: Path, dry_run: bool = False) -> flo
 
 def main() -> None:
     default_artifact = Path.cwd() / "artifact"
-    default_blender = Path(os.environ.get(ENV_BLENDER_BIN) or shutil.which("blender") or resolve_blender())
+    default_blender = Path(
+        os.environ.get(ENV_BLENDER_BIN) or shutil.which("blender") or resolve_blender()
+    )
 
     p = argparse.ArgumentParser(description="Run LooMesh DNG-to-PLY color mapping pipeline")
     p.add_argument(
@@ -55,7 +57,9 @@ def main() -> None:
         help=f"Artifact root dir (default: env {ENV_ARTIFACT_DIR} or {default_artifact})",
     )
     p.add_argument("--dng", type=Path, default=None, help="Optional override for input DNG file")
-    p.add_argument("--ply", type=Path, default=None, help="Optional override for input geometry PLY file")
+    p.add_argument(
+        "--ply", type=Path, default=None, help="Optional override for input geometry PLY file"
+    )
     p.add_argument("--python", default=sys.executable, help="Python executable for non-Blender steps")
     p.add_argument(
         "--blender",
@@ -64,17 +68,33 @@ def main() -> None:
         help=f"Blender executable (default: env {ENV_BLENDER_BIN} or 'blender' on PATH)",
     )
     p.add_argument("--render", action="store_true", help="Also run step4_render_3d.py in Blender")
-    p.add_argument("--assets", action="store_true", help="Also run step5 GLB export and Blender QA verification")
-    p.add_argument("--flatten", action="store_true", help="Also run step6 cloth flattening, GLB export, and Blender QA render")
+    p.add_argument(
+        "--assets", action="store_true", help="Also run step5 GLB export and Blender QA verification"
+    )
+    p.add_argument(
+        "--flatten",
+        action="store_true",
+        help="Also run step6 cloth flattening, GLB export, and Blender QA render",
+    )
     p.add_argument("--engine", default="CYCLES", choices=["CYCLES", "BLENDER_EEVEE"])
     p.add_argument("--samples", type=int, default=24, help="Blender render samples per panel")
     p.add_argument("--decimate-ratio", type=float, default=1.0, help="Optional Blender decimate ratio")
     p.add_argument("--skip-step1", action="store_true")
     p.add_argument("--skip-step2", action="store_true")
-    p.add_argument("--skip-step3", action="store_true", help="Skip both step3_align_and_map and step3_finalize_and_map")
+    p.add_argument(
+        "--skip-step3",
+        action="store_true",
+        help="Skip both step3_align_and_map and step3_finalize_and_map",
+    )
     p.add_argument("--skip-step3a", action="store_true", help="Skip step3_align_and_map.py")
     p.add_argument("--skip-step3b", action="store_true", help="Skip step3_finalize_and_map.py")
-    p.add_argument("--dry-run", "--check-paths", dest="dry_run", action="store_true", help="Print resolved paths and commands without executing")
+    p.add_argument(
+        "--dry-run",
+        "--check-paths",
+        dest="dry_run",
+        action="store_true",
+        help="Print resolved paths and commands without executing",
+    )
     args = p.parse_args()
 
     ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply, dng_path=args.dng)
@@ -103,9 +123,24 @@ def main() -> None:
 
     steps = [
         ("Step 1: Decode DNG", args.skip_step1, SCRIPT_DIR / "step1_decode_dng.py", [*common, *dng_arg]),
-        ("Step 2: PLY Features", args.skip_step2, SCRIPT_DIR / "step2_ply_features.py", [*common, *ply_arg]),
-        ("Step 3a: Align (Coarse+ECC)", args.skip_step3 or args.skip_step3a, SCRIPT_DIR / "step3_align_and_map.py", common),
-        ("Step 3b: Finalize & Map PLY", args.skip_step3 or args.skip_step3b, SCRIPT_DIR / "step3_finalize_and_map.py", [*common, *ply_arg]),
+        (
+            "Step 2: PLY Features",
+            args.skip_step2,
+            SCRIPT_DIR / "step2_ply_features.py",
+            [*common, *ply_arg],
+        ),
+        (
+            "Step 3a: Align (Coarse+ECC)",
+            args.skip_step3 or args.skip_step3a,
+            SCRIPT_DIR / "step3_align_and_map.py",
+            common,
+        ),
+        (
+            "Step 3b: Finalize & Map PLY",
+            args.skip_step3 or args.skip_step3b,
+            SCRIPT_DIR / "step3_finalize_and_map.py",
+            [*common, *ply_arg],
+        ),
     ]
 
     for label, skip, script, extra in steps:
@@ -126,15 +161,26 @@ def main() -> None:
         if not args.dry_run and blender_bin is None:
             raise SystemExit(f"Blender executable not found: {args.blender}")
         cmd = [
-            blender_cmd_bin, "--background", "--python", str(step4), "--",
+            blender_cmd_bin,
+            "--background",
+            "--python",
+            str(step4),
+            "--",
             *common,
-            "--ply", str(ap.colored_ply),
-            "--frame", str(ap.ply_frame),
-            "--maps", str(ap.ply_maps),
-            "--out", str(ap.render_3d_check),
-            "--engine", args.engine,
-            "--samples", str(args.samples),
-            "--decimate-ratio", str(args.decimate_ratio),
+            "--ply",
+            str(ap.colored_ply),
+            "--frame",
+            str(ap.ply_frame),
+            "--maps",
+            str(ap.ply_maps),
+            "--out",
+            str(ap.render_3d_check),
+            "--engine",
+            args.engine,
+            "--samples",
+            str(args.samples),
+            "--decimate-ratio",
+            str(args.decimate_ratio),
         ]
         dt = run_cmd("Step 4: Blender 3D QA Render", cmd, cwd=SCRIPT_DIR, dry_run=args.dry_run)
         timings.append(("Step 4: Blender 3D QA Render", dt))
@@ -146,7 +192,12 @@ def main() -> None:
             raise SystemExit(f"Missing step5 scripts in {SCRIPT_DIR}")
         if not args.dry_run and blender_bin is None:
             raise SystemExit(f"Blender executable not found: {args.blender}")
-        dt5a = run_cmd("Step 5a: Build GLB Assets", [args.python, str(step5a), *common, *ply_arg], cwd=SCRIPT_DIR, dry_run=args.dry_run)
+        dt5a = run_cmd(
+            "Step 5a: Build GLB Assets",
+            [args.python, str(step5a), *common, *ply_arg],
+            cwd=SCRIPT_DIR,
+            dry_run=args.dry_run,
+        )
         timings.append(("Step 5a: Build GLB Assets", dt5a))
         cmd5b = [blender_cmd_bin, "--background", "--python", str(step5b), "--", *common]
         dt5b = run_cmd("Step 5b: Pack & Verify GLB", cmd5b, cwd=SCRIPT_DIR, dry_run=args.dry_run)
@@ -159,10 +210,17 @@ def main() -> None:
             raise SystemExit(f"Missing step6 scripts in {SCRIPT_DIR}")
         if not args.dry_run and blender_bin is None:
             raise SystemExit(f"Blender executable not found: {args.blender}")
-        dt6a = run_cmd("Step 6a: Flatten Cloth & Build Assets", [args.python, str(step6a), *common], cwd=SCRIPT_DIR, dry_run=args.dry_run)
+        dt6a = run_cmd(
+            "Step 6a: Flatten Cloth & Build Assets",
+            [args.python, str(step6a), *common],
+            cwd=SCRIPT_DIR,
+            dry_run=args.dry_run,
+        )
         timings.append(("Step 6a: Flatten Cloth & Build Assets", dt6a))
         cmd6b = [blender_cmd_bin, "--background", "--python", str(step6b), "--", *common]
-        dt6b = run_cmd("Step 6b: Pack & Verify Flattened GLB", cmd6b, cwd=SCRIPT_DIR, dry_run=args.dry_run)
+        dt6b = run_cmd(
+            "Step 6b: Pack & Verify Flattened GLB", cmd6b, cwd=SCRIPT_DIR, dry_run=args.dry_run
+        )
         timings.append(("Step 6b: Pack & Verify Flattened GLB", dt6b))
 
     print("\n=== SUMMARY ===")

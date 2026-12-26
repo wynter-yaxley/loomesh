@@ -23,12 +23,14 @@ import numpy as np
 from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter
 
 try:
+    from .geometry import pixel_uv
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from geometry import pixel_uv
     from paths import ArtifactPaths
 
-PLY_PATH = ArtifactPaths().raw_ply
+
 
 # 1.5x matches effective DNG density (~1.30 DNG px / PLY px) without bloated GLB size
 ALBEDO_SCALE = 1.5
@@ -177,7 +179,7 @@ def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 
     return out
 
 
-def aggregate_high_res_normals(frame: dict, grid_h: int, grid_w: int) -> tuple[np.ndarray, np.ndarray]:
+def aggregate_high_res_normals(PLY_PATH: Path, frame: dict, grid_h: int, grid_w: int) -> tuple[np.ndarray, np.ndarray]:
     """Aggregate full 9M-vertex normals from the raw PLY scan onto PLY local (u, v, w) grid."""
     t0 = time.perf_counter()
     n_verts, v_dtype, data_offset = parse_ply_vertex_layout(PLY_PATH)
@@ -294,7 +296,6 @@ def compute_upright_rotation_2d(H_ply_to_dng: np.ndarray, cx: float, cy: float) 
 
 
 def main() -> None:
-    global PLY_PATH
     p = argparse.ArgumentParser(description="Step 5a: Build high-res PBR textures and regular mesh for GLB")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
@@ -462,11 +463,8 @@ def main() -> None:
 
     # Exact UV mapping matching image pixel-center convention:
     # u_uv = (col + 0.5) / W_p, v_uv = 1.0 - (row + 0.5) / H_p
-    u_uv = (col_v + 0.5) / float(W_p)
-    v_uv = 1.0 - (row_v + 0.5) / float(H_p)
-    uvs = np.stack([u_uv, v_uv], axis=1).astype(np.float32)
+    uvs = pixel_uv(col_v, row_v, W_p, H_p)
 
-    # Rotate in-plane (XY) so DNG right -> +X, DNG up -> +Y, +w -> +Z (right-handed!)
     cx_emb = float(col_v.mean())
     cy_emb = float(row_v.mean())
     R2, angle_deg = compute_upright_rotation_2d(H_ply_to_dng, cx_emb, cy_emb)
@@ -545,7 +543,7 @@ def main() -> None:
 
     # 5. Build exact tangent-space normal.png (micro-relief ONLY = N_high projected onto low-mesh TBN)
     t_n = time.perf_counter()
-    N_high, n_valid = aggregate_high_res_normals(frame, H_p, W_p)
+    N_high, n_valid = aggregate_high_res_normals(PLY_PATH, frame, H_p, W_p)
 
     # Interpolate smooth mesh vertex normals vn_grid_2d back to full 2052x1867 grid
     gx_1 = col_1 / float(MESH_STEP)

@@ -1,17 +1,16 @@
-﻿import argparse
+import argparse
 import sys
 import time
 from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter, binary_closing, binary_erosion
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 try:
+    from .geometry import pca_frame
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from geometry import pca_frame
     from paths import ArtifactPaths
 
 MM_PER_PX = 0.15
@@ -95,6 +94,9 @@ def robust_norm(arr: np.ndarray, mask: np.ndarray, lo_p: float, hi_p: float) -> 
 
 
 def main():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
     p = argparse.ArgumentParser(description="Step 2: Build PLY canonical local frame and relief feature maps")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, default=None, help="Optional override for input PLY file")
@@ -118,30 +120,9 @@ def main():
     p_s = np.column_stack((vs["x"], vs["y"], vs["z"])).astype(np.float64)
     n_s = np.column_stack((vs["nx"], vs["ny"], vs["nz"])).astype(np.float64)
 
-    origin = p_s.mean(axis=0)
-    pc = p_s - origin
-    cov = (pc.T @ pc) / max(1, len(pc) - 1)
-    eigvals, eigvecs = np.linalg.eigh(cov)
-    order = np.argsort(eigvals)[::-1]
-    eigvals = eigvals[order]
-    eigvecs = eigvecs[:, order]
-
-    pc1 = eigvecs[:, 0] / np.linalg.norm(eigvecs[:, 0])
-    pc3 = eigvecs[:, 2] / np.linalg.norm(eigvecs[:, 2])
-
-    # Align PC3 with mean vertex normal
+    origin, basis, eigvals = pca_frame(p_s, n_s)
+    pc1, pc2, pc3 = basis
     n_mean = n_s.mean(axis=0)
-    if np.dot(pc3, n_mean) < 0.0:
-        pc3 = -pc3
-
-    # Canonical sign for PC1
-    if pc1[int(np.argmax(np.abs(pc1)))] < 0.0:
-        pc1 = -pc1
-
-    # Right-handed basis: PC1 x PC2 = PC3 <=> PC2 = PC3 x PC1
-    pc2 = np.cross(pc3, pc1)
-    pc2 /= np.linalg.norm(pc2)
-    basis = np.vstack((pc1, pc2, pc3)).astype(np.float64)  # rows = [PC1, PC2, PC3]
     det = float(np.linalg.det(basis))
     t_pca = time.perf_counter()
     print(f"PCA origin={np.round(origin, 4)}, eigvals={np.round(eigvals, 2)}, det={det:.6f} ({t_pca - t_map:.2f}s)")

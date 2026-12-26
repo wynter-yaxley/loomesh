@@ -34,6 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.14.10", "build>=1.2", "wheel", "setuptools>=68"]
 # Reserved for future Transformer-based stitch recognition and segmentation models.
 ai = ["torch>=2.0"]
 
@@ -46,3 +47,12 @@ Repository = "https://github.com/wynter-yaxley/loomesh"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --import-mode=importlib"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 105
+extend-exclude = ["src/loomesh/step*.py"]
