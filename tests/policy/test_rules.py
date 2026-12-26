@@ -54,3 +54,18 @@ def test_public_artifacts_clean(tmp_path):
     for f in [path, wheel, image]:
         with pytest.raises(ValueError):
             check_public(f)
+
+
+def test_private_sdist_rejected(tmp_path):
+    import tarfile
+    from io import BytesIO
+
+    archive = tmp_path / "source.tar.gz"
+    for name in ("loomesh-1/raw/scan.ply", "loomesh-1/README.md"):
+        data = b"/home/example"
+        with tarfile.open(archive, "w:gz") as stream:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            stream.addfile(entry, BytesIO(data))
+        with pytest.raises(ValueError):
+            check_public(archive)

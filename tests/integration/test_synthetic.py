@@ -9,41 +9,11 @@ import numpy as np
 
 from loomesh import pipeline, step1_decode_dng
 from loomesh.manifest import read_current
-
-SPOTS = [
-    (48, 52, 7),
-    (175, 43, 9),
-    (112, 66, 6),
-    (62, 123, 10),
-    (201, 125, 7),
-    (148, 160, 8),
-    (97, 151, 6),
-    (188, 87, 6),
-]
-
-
-def _scan(path):
-    row, col = np.indices((200, 240))
-    z = 0.08 * np.cos(2 * np.pi * col / 270)
-    for a, b, r in SPOTS:
-        z += 0.5 * np.exp(-((((col - a) ** 2 + (row - b) ** 2) / r**2) ** 2))
-    dy, dx = np.gradient(z, 0.15)
-    normal = np.stack((-dx, dy, np.ones_like(z)), axis=2)
-    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    xyz = np.stack((col * 0.15, -row * 0.15, z), axis=2)
-    vertices = np.concatenate((xyz, normal), axis=2).astype("<f4")
-    header = f"ply\nformat binary_little_endian 1.0\nelement vertex {z.size}\n"
-    header += "".join(f"property float {name}\n" for name in ("x", "y", "z", "nx", "ny", "nz"))
-    header += "element face 1\nproperty list uchar int vertex_indices\nend_header\n"
-    path.write_bytes(
-        header.encode() + vertices.tobytes() + b"\x03" + np.array([0, 240, 1], "<i4").tobytes()
-    )
+from tools.synthetic import SPOTS, photo, scan
 
 
 def _camera(path, linear):
-    rgb = np.full((1100, 1300, 3), 228, "u1")
-    for a, b, r in SPOTS:
-        cv2.circle(rgb, (50 + 5 * a, 50 + 5 * b), 5 * r, (31, 140, 190), -1, cv2.LINE_AA)
+    rgb = photo()
     np.save(linear, ((rgb.astype("f4") / 255 + 0.055) / 1.055) ** 2.4)
     return rgb, {"scale_xy": [1, 1], "decode_backend": "synthetic"}
 
@@ -61,7 +31,7 @@ def test_synthetic_pipeline(tmp_path, monkeypatch):
     ply = tmp_path / "surface.ply"
     photo = tmp_path / "optical.dng"
     photo.write_bytes(b"synthetic camera input")
-    _scan(ply)
+    scan(ply)
     task = pipeline.plan(tmp_path / "art", ply=ply, dng=photo, targets=["flatten"])
     task = replace(task, stages=tuple(s for s in task.stages if not s.blender))
     run_stage = pipeline.execute

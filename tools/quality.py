@@ -159,6 +159,23 @@ def verify(results, jobs, sha):
             raise ValueError(f"wrong evidence for {job['name']}")
 
 
+def _check_sdist(path, scan):
+    import tarfile
+
+    with tarfile.open(path, "r:gz") as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            if not member.isfile() or not re.fullmatch(
+                r"loomesh-[\w.]+/(?:LICENSE|README\.md|PKG-INFO|pyproject\.toml|setup\.cfg|"
+                r"src/loomesh/\w+\.py|src/loomesh\.egg-info/(?:PKG-INFO|[a-zA-Z_]+\.txt))",
+                member.name,
+            ):
+                raise ValueError("unexpected source distribution member")
+            with archive.extractfile(member) as stream:
+                scan(stream.read())
+
+
 def check_public(path):
     """Only allow aggregate JSON as public CI evidence. Inspect wheel member names and text."""
 
@@ -179,12 +196,14 @@ def check_public(path):
                 ):
                     raise ValueError("unexpected package member")
                 scan(archive.read(name))
+    elif path.name.endswith(".tar.gz"):
+        _check_sdist(path, scan)
     elif path.suffix == ".json":
         scan(path.read_bytes())
         if set(json.loads(path.read_bytes())) != FIELDS:
             raise ValueError("unexpected public fields")
     else:
-        raise ValueError("only CI summaries and validated wheels may be shared")
+        raise ValueError("only CI summaries and validated packages may be shared")
 
 
 def summarize(job, sha):

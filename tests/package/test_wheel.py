@@ -1,31 +1,43 @@
+import hashlib
+import json
 import os
 import subprocess
 import sys
 import venv
 from importlib.metadata import version
 
+import numpy as np
+import pytest
+
 from tools.quality import ROOT, check_public
+from tools.synthetic import make_pair
 
 
-def test_installed_wheel_cli(tmp_path):
+@pytest.fixture(scope="module")
+def installs(tmp_path_factory):
+    return [build(tmp_path_factory.mktemp(name), name) for name in ("wheel", "sdist")]
+
+
+def build(tmp_path, kind):
+    options = ["--wheel"] if kind == "wheel" else []
+
     subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--no-isolation", "-o", str(tmp_path)],
+        [sys.executable, "-m", "build", *options, "--no-isolation", "-o", str(tmp_path)],
         cwd=ROOT,
         check=True,
     )
-    verify_install(tmp_path)
+    if kind == "sdist":
+        (distribution,) = tmp_path.glob("*.tar.gz")
+        check_public(distribution)
+    return verify_install(tmp_path)
 
 
-def test_sdist_wheel_install(tmp_path):
-    # build's default flow creates an sdist then builds the wheel FROM that archive.
-    subprocess.run(
-        [sys.executable, "-m", "build", "--no-isolation", "-o", str(tmp_path)],
-        cwd=ROOT,
-        check=True,
-    )
-    (distribution,) = tmp_path.glob("*.tar.gz")
-    assert distribution.stat().st_size > 0
-    verify_install(tmp_path)
+def test_installed_wheel_cli(installs):
+    assert installs[0][0].is_file()
+
+
+def test_sdist_wheel_install(installs):
+    assert installs[1][0].is_file()
 
 
 def verify_install(tmp_path):
@@ -37,13 +49,11 @@ def verify_install(tmp_path):
     py = scripts / ("python.exe" if os.name == "nt" else "python")
     cli = scripts / ("loomesh.exe" if os.name == "nt" else "loomesh")
     pip = [sys.executable, "-m", "pip", "--python", str(py)]
-    full = os.environ.get("LOOMESH_WHEEL_DEPS") == "1"
-    options = [] if full else ["--no-deps"]
-    if full and os.environ.get("LOOMESH_MINIMUM") == "true":
+    options = ["--no-compile"]
+    if os.environ.get("LOOMESH_MINIMUM") == "true":
         options.extend(["-c", str(ROOT / "ci/minimum.txt")])
     subprocess.run([*pip, "install", *options, str(wheel)], cwd=tmp_path, check=True)
-    if full:
-        subprocess.run([*pip, "check"], cwd=tmp_path, check=True)
+    subprocess.run([*pip, "check"], cwd=tmp_path, check=True)
     program = f"""
 from pathlib import Path
 import sys
@@ -51,9 +61,38 @@ import loomesh
 assert Path(loomesh.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert loomesh.__version__ == '{version("loomesh")}'
 """
-    if full:
-        program += "import numpy, scipy, cv2, PIL, matplotlib, rawpy, loomesh.warp"
+    program += "import numpy, scipy, cv2, PIL, matplotlib, rawpy, loomesh.warp"
     subprocess.run([py, "-I", "-c", program], cwd=tmp_path, check=True)
     for flags in [["--help"], ["--dry-run", "--assets", "--render", "--flatten"]]:
         subprocess.run([cli, *flags], cwd=tmp_path, check=True)
     assert not (tmp_path / "artifact").exists()
+
+    return cli, wheel
+
+
+def test_sdist_to_wheel(installs):
+    outputs = []
+    for cli, wheel in installs:
+        folder = wheel.parent / "synthetic run"
+        make_pair(folder)
+        subprocess.run(
+            [cli, "--artifact-dir", folder, "--flatten-ply"], cwd=folder, check=True, timeout=300
+        )
+        report = json.loads((folder / ".loomesh/current.json").read_bytes())
+        assert set(report["stages"]) == {"1", "2", "3a", "3b", "6a"}
+        assert all(not stage["cached"] for stage in report["stages"].values())
+        data = (
+            (folder / "processed/surface_flattened_colored.ply")
+            .read_bytes()
+            .split(b"end_header\n", 1)[1]
+        )
+        points = np.frombuffer(
+            data, dtype=[("xyz", "<f4", 3), ("n", "<f4", 3), ("rgb", "u1", 3)], count=48000
+        )
+        center = points[52 * 240 + 48]
+        assert 0.4 < center["xyz"][2] < 0.6
+        np.testing.assert_allclose(center["rgb"], [31, 140, 190], atol=1)
+        outputs.append(points.copy())
+        print("tested wheel SHA256", hashlib.sha256(wheel.read_bytes()).hexdigest())
+    np.testing.assert_array_equal(outputs[0]["rgb"], outputs[1]["rgb"])
+    np.testing.assert_allclose(outputs[0]["xyz"], outputs[1]["xyz"], rtol=0, atol=1e-5)
