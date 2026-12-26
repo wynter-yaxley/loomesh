@@ -19,6 +19,8 @@ from .manifest import SCHEMA, checked_outputs, digest, key_for, publish, read_cu
 from .paths import PACKAGE_DIR, ArtifactPaths, resolve_blender
 
 HELPERS = {
+    "5b": ("asset_checks",),
+    "6b": ("asset_checks",),
     "1": ("radiometry",),
     "2": ("geometry", "io_ply"),
     "3a": ("registration", "warp"),
@@ -26,7 +28,7 @@ HELPERS = {
     "5a": ("geometry", "warp", "io_ply"),
     "6a": ("geometry", "warp", "io_ply", "surface"),
 }
-REVISIONS = {"1": 2, "3a": 4, "3b": 3, "5a": 2, "6a": 3}
+REVISIONS = {"5b": 2, "6b": 2, "1": 2, "3a": 4, "3b": 3, "5a": 2, "6a": 3}
 
 
 @dataclass(frozen=True)

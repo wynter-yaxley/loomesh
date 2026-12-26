@@ -18,9 +18,11 @@ from pathlib import Path
 import numpy as np
 
 try:
+    from .asset_checks import verify_import
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from asset_checks import verify_import
     from paths import ArtifactPaths
 
 
@@ -462,10 +464,7 @@ def main() -> None:
     print(f"[Re-import GLB] Done in {dt_imp:.2f}s", flush=True)
     verify_info = inspect_imported_scene()
 
-    if not verify_info["verts"] or verify_info["faces"] != meta["mesh_tris"]:
-        raise ValueError("Unexpected geometry after GLB re-import")
-    if not verify_info["uv_layers"]:
-        raise ValueError("Missing UV layer after GLB re-import")
+    verify_import(verify_info, meta)
 
     dev = configure_cycles(width=960, height=720, samples=32)
     print(f"[Cycles] Active render device: {dev}", flush=True)
