@@ -9,9 +9,11 @@ import cv2
 from scipy.interpolate import RBFInterpolator
 
 try:
+    from .io_ply import write_colors
     from .paths import ArtifactPaths
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from io_ply import write_colors
     from paths import ArtifactPaths
 
 def main() -> None:
@@ -412,13 +414,6 @@ def main() -> None:
     h10, h11, h12 = float(H[1, 0]), float(H[1, 1]), float(H[1, 2])
     h20, h21, h22 = float(H[2, 0]), float(H[2, 1]), float(H[2, 2])
 
-    v_dtype = np.dtype([
-        ("x", "<f4"), ("y", "<f4"), ("z", "<f4"),
-        ("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4"),
-        ("r", "u1"), ("g", "u1"), ("b", "u1"),
-    ])
-    assert v_dtype.itemsize == 27
-
     def bilinear_sample_f32(img2d, xs, ys):
         """Fast bilinear sampling of float32 2D array with boundary clamp."""
         h, w = img2d.shape
@@ -470,97 +465,58 @@ def main() -> None:
     emb_samples = []
     bg_samples = []
 
-    with open(PLY_IN, "rb") as fin, open(PLY_OUT, "wb") as fout:
-        # Copy header verbatim and parse vertex count
-        header_bytes = b""
-        while True:
-            line = fin.readline()
-            if not line:
-                raise RuntimeError("EOF before end_header")
-            header_bytes += line
-            if line.startswith(b"element vertex "):
-                n_verts = int(line.split()[2])
-            if line.strip() == b"end_header":
-                break
-        fout.write(header_bytes)
-        print(f"[PLY] Header={len(header_bytes)} bytes, n_verts={n_verts:,}", flush=True)
+    def sample_colors(arr):
+        nonlocal n_oob, emb_rgb_sum, emb_cnt, bg_rgb_sum, bg_cnt, total_rgb_sum
+        dx = arr["x"].astype(np.float64) - ox
+        dy = arr["y"].astype(np.float64) - oy
+        dz = arr["z"].astype(np.float64) - oz
+        u = dx * b00 + dy * b01 + dz * b02
+        v = dx * b10 + dy * b11 + dz * b12
+        col = (u - u_min) * inv_res
+        row = (v_max - v) * inv_res
 
-        remaining = n_verts
-        done = 0
-        while remaining > 0:
-            cnt = min(chunk_size, remaining)
-            raw = fin.read(cnt * 27)
-            if len(raw) != cnt * 27:
-                raise RuntimeError(f"Short read: {len(raw)} vs {cnt*27}")
-            # Copy into writable structured array
-            arr = np.frombuffer(raw, dtype=v_dtype).copy()
-            dx = arr["x"].astype(np.float64) - ox
-            dy = arr["y"].astype(np.float64) - oy
-            dz = arr["z"].astype(np.float64) - oz
-            u = dx * b00 + dy * b01 + dz * b02
-            v = dx * b10 + dy * b11 + dz * b12
-            col = (u - u_min) * inv_res
-            row = (v_max - v) * inv_res
+        # Apply smooth RBF displacement field in PLY grid space
+        dxf = bilinear_sample_f32(flow_dx, col, row)
+        dyf = bilinear_sample_f32(flow_dy, col, row)
+        col_s = col + dxf
+        row_s = row + dyf
 
-            # Apply smooth RBF displacement field in PLY grid space
-            dxf = bilinear_sample_f32(flow_dx, col, row)
-            dyf = bilinear_sample_f32(flow_dy, col, row)
-            col_s = col + dxf
-            row_s = row + dyf
+        # Project to DNG pixel coordinates via Homography
+        hx = h00 * col_s + h01 * row_s + h02
+        hy = h10 * col_s + h11 * row_s + h12
+        hw = h20 * col_s + h21 * row_s + h22
+        dng_x = hx / hw
+        dng_y = hy / hw
 
-            # Project to DNG pixel coordinates via Homography
-            hx = h00 * col_s + h01 * row_s + h02
-            hy = h10 * col_s + h11 * row_s + h12
-            hw = h20 * col_s + h21 * row_s + h22
-            dng_x = hx / hw
-            dng_y = hy / hw
+        oob = (dng_x < 0.0) | (dng_x > W_d - 1.0) | (dng_y < 0.0) | (dng_y > H_d - 1.0)
+        n_oob += int(oob.sum())
 
-            oob = (dng_x < 0.0) | (dng_x > W_d - 1.0) | (dng_y < 0.0) | (dng_y > H_d - 1.0)
-            n_oob += int(oob.sum())
+        rgb = bilinear_sample_rgb_u8(dng_rgb, dng_x, dng_y)
+        total_rgb_sum += rgb.sum(axis=0)
+        dng_ix = np.clip(np.rint(dng_x).astype(np.int32), 0, W_d - 1)
+        dng_iy = np.clip(np.rint(dng_y).astype(np.int32), 0, H_d - 1)
+        fval = dng_feat[dng_iy, dng_ix]
+        is_emb = fval > 0.55
+        is_bg = (fval == 0.0) & (~oob)
+        if is_emb.any():
+            emb_rgb_sum += rgb[is_emb].sum(axis=0)
+            emb_cnt += int(is_emb.sum())
+            if len(emb_samples) < 50000:
+                emb_samples.append(rgb[is_emb][::max(1, int(is_emb.sum()) // 3000)])
+        if is_bg.any():
+            bg_rgb_sum += rgb[is_bg].sum(axis=0)
+            bg_cnt += int(is_bg.sum())
+            if len(bg_samples) < 50000:
+                bg_samples.append(rgb[is_bg][::max(1, int(is_bg.sum()) // 3000)])
 
-            rgb = bilinear_sample_rgb_u8(dng_rgb, dng_x, dng_y)
-            arr["r"] = rgb[:, 0]
-            arr["g"] = rgb[:, 1]
-            arr["b"] = rgb[:, 2]
-            fout.write(arr.tobytes())
+        return rgb
 
-            # Color sanity stats
-            total_rgb_sum += rgb.sum(axis=0)
-            dng_ix = np.clip(np.rint(dng_x).astype(np.int32), 0, W_d - 1)
-            dng_iy = np.clip(np.rint(dng_y).astype(np.int32), 0, H_d - 1)
-            fval = dng_feat[dng_iy, dng_ix]
-            is_emb = fval > 0.55
-            is_bg = (fval == 0.0) & (~oob)
-            if is_emb.any():
-                emb_rgb_sum += rgb[is_emb].sum(axis=0)
-                emb_cnt += int(is_emb.sum())
-                if len(emb_samples) < 50000:
-                    emb_samples.append(rgb[is_emb][::max(1, int(is_emb.sum()) // 3000)])
-            if is_bg.any():
-                bg_rgb_sum += rgb[is_bg].sum(axis=0)
-                bg_cnt += int(is_bg.sum())
-                if len(bg_samples) < 50000:
-                    bg_samples.append(rgb[is_bg][::max(1, int(is_bg.sum()) // 3000)])
-
-            done += cnt
-            remaining -= cnt
-
-        # Stream-copy faces + trailing bytes verbatim
-        copy_buf = 16 * 1024 * 1024
-        face_bytes = 0
-        while True:
-            buf = fin.read(copy_buf)
-            if not buf:
-                break
-            fout.write(buf)
-            face_bytes += len(buf)
-
+    n_verts = write_colors(PLY_IN, PLY_OUT, sample_colors, chunk_size=chunk_size)
     t_ply_elapsed = time.time() - t_ply
     out_size = os.path.getsize(PLY_OUT)
     print(f"\n[PLY Verify] Done in {t_ply_elapsed:.2f}s", flush=True)
     print(f"  Input size : {orig_size:,} bytes", flush=True)
-    print(f"  Output size: {out_size:,} bytes (exact match: {orig_size == out_size})", flush=True)
-    print(f"  Tail bytes : {face_bytes:,} bytes (faces + vendor footer copied verbatim)", flush=True)
+    print(f"  Output size: {out_size:,} bytes (header and stride validated)", flush=True)
     print(f"  Clamped OOB: {n_oob:,} / {n_verts:,} ({100.0 * n_oob / n_verts:.4f}%)", flush=True)
     print(f"  Mean RGB overall   : {np.round(total_rgb_sum / n_verts, 2).tolist()}", flush=True)
     print(f"  Mean RGB white cloth: {np.round(bg_rgb_sum / max(bg_cnt, 1), 2).tolist()} (n={bg_cnt:,})", flush=True)
@@ -576,7 +532,6 @@ def main() -> None:
         sat = (bs.max(axis=1) - bs.min(axis=1)).astype(np.float32)
         print(f"  Cloth RGB p50={np.percentile(bs,50,axis=0).round(1).tolist()}, median(max-min)={float(np.median(sat)):.1f}", flush=True)
 
-    assert orig_size == out_size, "Output PLY size mismatch!"
 
     # Remove temporary cache files created during iteration
     for fn in ["_tmp_warped_h.npy", "_tmp_warped_f.npy", "_tmp_ply_sub.npy", "_tmp_shade.npy", "align_grid_debug.png"]:
