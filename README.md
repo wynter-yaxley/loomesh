@@ -88,6 +88,10 @@ artifact/
 ## Reproducible runs
 
 Use `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` for a research PLY without Blender.
+
+The decoder saves linear sRGB as float32 in `cache/dng_linear.npy` (12 bytes per pixel). PLY colors and albedo use 8-bit sRGB. Check `qa/dng_meta.json` for calibration status. In `cache/alignment_result.npz`, `vertex_valid` follows the original PLY vertex order. A false value means the zero RGB triplet is a placeholder. See the [measurement and fallback rules](docs/engineering.md) and [synthetic validation scope](docs/testing.md).
+
+After upgrading, run once without skip flags to rebuild affected caches.
 `--flatten` builds its required textures even without `--assets`. Set `--ply` and `--dng` for explicit sources.
 Use `--force` to recompute. A skipped stage requires verified upstream data and outputs.
 The last successful run is recorded in `.loomesh/current.json` inside the artifact. Keep the private snapshots out of Git.

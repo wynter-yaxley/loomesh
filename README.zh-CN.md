@@ -88,6 +88,10 @@ artifact/
 ## 复现与科研展平
 
 使用 `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` 可在没有 Blender 时生成展平 PLY。
+
+显影保留 float32 线性 sRGB 到 `cache/dng_linear.npy`，每像素 12 字节。PLY 颜色与 albedo 使用 8 位 sRGB。校准状态见 `qa/dng_meta.json`。`cache/alignment_result.npz` 中的 `vertex_valid` 按原始 PLY 顶点排序，值为假时，对应的全零 RGB 仅用于占位。详见[测量与回退规则](docs/engineering.md)和[合成验收范围](docs/testing.md)。
+
+升级后首次运行请去掉跳步参数，以便重建受影响的缓存。
 `--flatten` 单独使用也会构建必要贴图。用 `--ply` 和 `--dng` 指定原件。
 `--force` 强制重算。显式跳步要求已验证的缓存。当前成功清单位于作品目录的 `.loomesh/current.json`，快照与私有数据均不要提交。
 
