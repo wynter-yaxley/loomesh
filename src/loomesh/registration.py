@@ -110,6 +110,32 @@ def register_motifs(relief: np.ndarray, optical: np.ndarray) -> tuple[np.ndarray
     return H, initial, quality
 
 
+def resize_transform(source: tuple[int, int], target: tuple[int, int]) -> np.ndarray:
+    """Pixel-center transform for the actual (rounded) OpenCV resize dimensions."""
+    sy, sx = np.divide(target, source)
+    return np.array([[sx, 0, (sx - 1) / 2], [0, sy, (sy - 1) / 2], [0, 0, 1]])
+
+
+def refine_affine(scan: np.ndarray, photo: np.ndarray, H: np.ndarray) -> np.ndarray:
+    """Offer a lower-variance edge fit when it improves whole-image agreement."""
+    try:
+        _, affine = cv2.findTransformECC(
+            scan,
+            photo,
+            H[:2].astype("f4"),
+            cv2.MOTION_AFFINE,
+            (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 30, 1e-7),
+            np.ones(photo.shape, np.uint8),
+            5,
+        )
+    except cv2.error:
+        return H
+    candidate = np.vstack([affine, [0.0, 0.0, 1.0]])
+    if _correlation(scan, photo, candidate) > _correlation(scan, photo, H):
+        return candidate
+    return H
+
+
 def _spread(points, shape):
     hull = cv2.convexHull(points.astype("f4"))
     return cv2.contourArea(hull) / float(shape[0] * shape[1])

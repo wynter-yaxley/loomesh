@@ -10,13 +10,13 @@ import numpy as np
 
 try:
     from .paths import ArtifactPaths
-    from .registration import check_homography, register_motifs
+    from .registration import check_homography, refine_affine, register_motifs, resize_transform
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from paths import ArtifactPaths
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from loomesh.registration import check_homography, register_motifs
+    from loomesh.registration import check_homography, refine_affine, register_motifs, resize_transform
 
 
 def _save_compact(ap, coarse, shape, H, initial, quality):
@@ -388,8 +388,8 @@ def main() -> None:
                 p_lvl = cv2.GaussianBlur(p_lvl, (0, 0), sigma)
                 d_lvl = cv2.GaussianBlur(d_lvl, (0, 0), sigma)
 
-            Sp = np.diag([s_p, s_p, 1.0])
-            Sd = np.diag([s_d, s_d, 1.0])
+            Sp = resize_transform(ply_f.shape, p_lvl.shape)
+            Sd = resize_transform(dng_f.shape, d_lvl.shape)
             H_lvl = Sd @ H_cur @ np.linalg.inv(Sp)
             H_lvl /= H_lvl[2, 2]
 
@@ -415,14 +415,11 @@ def main() -> None:
             )
             p_lvl_ecc = p_lvl * (w_dng_m > 0).astype(np.float32)
             try:
-                if mtype == cv2.MOTION_AFFINE:
-                    W_mat = H_lvl[:2, :].astype(np.float32)
-                    cc, W_out = cv2.findTransformECC(p_lvl_ecc, d_lvl, W_mat, mtype, crit, ecc_mask, 5)
-                    H_new_lvl = np.vstack([W_out.astype(np.float64), [0, 0, 1]])
-                else:
-                    W_mat = H_lvl.astype(np.float32)
-                    cc, W_out = cv2.findTransformECC(p_lvl_ecc, d_lvl, W_mat, mtype, crit, ecc_mask, 5)
-                    H_new_lvl = W_out.astype(np.float64)
+                rows = 2 if mtype == cv2.MOTION_AFFINE else 3
+                W_mat = H_lvl[:rows].astype(np.float32)
+                cc, W_out = cv2.findTransformECC(p_lvl_ecc, d_lvl, W_mat, mtype, crit, ecc_mask, 5)
+                H_new_lvl = np.eye(3)
+                H_new_lvl[:rows] = W_out
                 H_cand = np.linalg.inv(Sd) @ H_new_lvl @ Sp
                 H_cand /= H_cand[2, 2]
                 mname = "AFF" if mtype == cv2.MOTION_AFFINE else "HOM"
@@ -451,10 +448,9 @@ def main() -> None:
         n_mix = ncc_score(ply_sub, w_m, inner_clean)
         n_edge = ncc_score(ply_sub, w_e, inner_clean)
         n_emb_mix = ncc_score(ply_sub, w_m, emb)
-        n_emb_solid = ncc_score(ply_sub, w_s, emb)
         n_emb_edge = ncc_score(ply_sub, w_e, emb)
         print(
-            f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: solid={n_emb_solid:.4f} mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}",
+            f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}",
             flush=True,
         )
         return {
@@ -462,18 +458,18 @@ def main() -> None:
             "n_mix": n_mix,
             "n_edge": n_edge,
             "n_emb_mix": n_emb_mix,
-            "n_emb_solid": n_emb_solid,
             "n_emb_edge": n_emb_edge,
         }
 
-    ev_a = eval_H(H_a, "H_a(mix55)")
-    ev_b = eval_H(H_b, "H_b(mix37)")
-    ev_c = eval_H(H_c, "H_c(solid)")
+    options = [(H_a, "mix55"), (H_b, "mix37"), (H_c, "solid")]
 
-    cands_H = [("H_a(mix55)", H_a, ev_a), ("H_b(mix37)", H_b, ev_b), ("H_c(solid)", H_c, ev_c)]
-    cands_H.sort(key=lambda x: x[2]["n_emb_mix"] + x[2]["n_emb_edge"], reverse=True)
-    _chosen_H_name, H_ply_to_dng, ev_H = cands_H[0]
+    def merit(candidate):
+        metrics = eval_H(*candidate)
+        return metrics["n_emb_mix"] + metrics["n_emb_edge"], candidate[0], metrics
 
+    _, best, _ = max(map(merit, options), key=lambda x: x[0])
+    H_ply_to_dng = refine_affine(ply_sub, dng_edge, best)
+    ev_H = eval_H(H_ply_to_dng, "final")
     quality = check_homography(
         H_ply_to_dng, normal_hf.shape, dng_feat.shape, max(ev_H["n_mix"], ev_H["n_edge"]), best_gap
     )

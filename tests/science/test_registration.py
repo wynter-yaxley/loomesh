@@ -120,3 +120,76 @@ def test_negative_local_jacobian_is_rejected():
     dx, dy, info = fit_residual(points, shifts, (40, 40), 0.1, 30, trusted=True)
     assert info["reason"] == "foldover"
     assert info["mode"] == "homog" and not dx.any() and not dy.any()
+
+
+def test_pyramid_centers_and_affine_refinement():
+    from loomesh.registration import refine_affine, resize_transform
+
+    points = np.array([[0.0, 0.0], [16.0, 12.0], [38.0, 29.0]])
+    resized = _project(resize_transform((30, 39), (11, 14)), points)
+    np.testing.assert_allclose(resized + 0.5, (points + 0.5) * [14 / 39, 11 / 30], rtol=0, atol=1e-12)
+    y, x = np.mgrid[:200, :240]
+    scan = _motif(x, y, camera=False)
+    photo = _motif(x - 4, y + 2, camera=True)
+    biased = np.array([[1.0, 0, 4], [0, 1, -2], [0.00008, -0.000025, 1]])
+    refined = refine_affine(scan, photo, biased)
+    held = np.random.default_rng(1903).uniform([10, 10], [220, 180], (256, 2))
+    err = np.linalg.norm(_project(refined, held) - held - [4, -2], axis=1)
+    assert np.percentile(err, 95) < 1 and np.array_equal(refined[2], [0, 0, 1])
+    np.testing.assert_array_equal(refine_affine(scan, scan, np.eye(3)), np.eye(3))
+
+
+def test_multiscale_affine_landmarks(tmp_path):
+    """Large-grid v1. Synthetic optical discs and physical relief use distinct radial responses."""
+    import os
+    import subprocess
+    import sys
+
+    import cv2
+
+    from loomesh import ArtifactPaths
+    from loomesh.paths import PACKAGE_DIR
+
+    ap = ArtifactPaths(tmp_path)
+    ap.ensure_dirs()
+    y, x = np.indices((600, 800), dtype="f4")
+    y2, x2 = np.indices((880, 1160), dtype="f4")
+    h, d = np.zeros_like(y), np.zeros_like(y2)
+    for a, b, r in (
+        (190, 190, 22),
+        (510, 215, 37),
+        (370, 150, 21),
+        (252, 388, 29),
+        (470, 410, 31),
+        (565, 318, 23),
+        (360, 350, 17),
+    ):
+        h += 0.5 * np.exp(-((((x - a) ** 2 + (y - b) ** 2) / r**2) ** 2))
+        d += np.exp(-((((x2 - 60 - a * 1.3) ** 2 + (y2 - 50 - b * 1.3) ** 2) / (r * 1.3) ** 2) ** 3))
+    np.savez(
+        ap.ply_maps, normal_hf=np.hypot(*np.gradient(h)), inner_mask=np.ones_like(h, bool), height_hp=h
+    )
+    np.save(ap.dng_feat, d)
+    assert cv2.imwrite(str(ap.dng_srgb), np.repeat((d * 255).astype("u1")[..., None], 3, axis=2))
+    subprocess.run(
+        [
+            sys.executable,
+            str(PACKAGE_DIR / "step3_align_and_map.py"),
+            "--artifact-dir",
+            str(tmp_path),
+            "--coarse-only",
+        ],
+        env={**os.environ, "OPENCV_FOR_THREADS_NUM": "1"},
+        check=True,
+        timeout=240,
+    )
+    with np.load(ap.coarse_alignment) as archive:
+        H = archive["H_ply_to_dng"]
+        assert str(archive["chosen_mode"]) == "homog"
+        assert not archive["flow_dx"].any() and not archive["flow_dy"].any()
+    pts = np.mgrid[110:690:20, 70:550:20].reshape(2, -1).T
+    matched = _project(np.linalg.inv(H), 1.3 * pts + [60, 50])
+    error = np.linalg.norm(matched - pts, axis=1)
+    print("multiscale median/p95/max (scan px)", np.percentile(error, [50, 95, 100]))
+    assert np.isfinite(error).all() and np.percentile(error, 95) <= 1
+    assert np.linalg.det(H) > 0
