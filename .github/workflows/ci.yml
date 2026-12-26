@@ -101,7 +101,7 @@ jobs:
           test -s "$report"
           cat "$report"
           python tools/quality.py suite ${{ github.sha }} bench
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: summary-bench
           path: reports/bench.json
@@ -130,7 +130,7 @@ jobs:
           echo "BLENDER_BIN=$RUNNER_TEMP/blender-4.5.3-linux-x64/blender" >> "$GITHUB_ENV"
       - run: python -m pytest -q tests/blender --junitxml=reports/blender.xml
       - run: python tools/quality.py suite ${{ github.sha }} blender
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: summary-blender
           path: reports/blender.json
@@ -166,7 +166,7 @@ jobs:
       - run: python -m pip check
       - run: python -m pytest -q --junitxml=reports/tests.xml --cov --cov-branch --cov-report=term --cov-report=json:reports/coverage.json
       - run: python tools/quality.py report ${{ github.sha }} ${{ matrix.name }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: summary-${{ matrix.name }}
           path: reports/${{ matrix.name }}.json
