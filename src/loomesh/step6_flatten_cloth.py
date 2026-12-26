@@ -28,14 +28,14 @@ try:
     from .io_ply import atomic_output, inspect_ply
     from .options import PipelineConfig, add_flatten_options
     from .paths import ArtifactPaths
-    from .warp import bilinear_sample_f32, map_ply_grid_to_dng
+    from .warp import bilinear_sample_f32, sample_photo, selected_flow
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import compute_upright_rotation_2d, flatten_normals, pixel_uv
     from io_ply import atomic_output, inspect_ply
     from options import PipelineConfig, add_flatten_options
     from paths import ArtifactPaths
-    from warp import bilinear_sample_f32, map_ply_grid_to_dng
+    from warp import bilinear_sample_f32, sample_photo, selected_flow
 
 # Flattening parameters (tuned via sweep on 257x234 TPS grid)
 TPS_STEP = 8
@@ -164,8 +164,7 @@ def main() -> None:
         raise ValueError("Unexpected shape for input data")
 
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
-    flow_dx = al["flow_dx"].astype(np.float32)
-    flow_dy = al["flow_dy"].astype(np.float32)
+    flow_dx, flow_dy = selected_flow(al, height_map.shape)
     dng_feat = np.load(ap.dng_feat).astype(np.float32)
 
     print(f"[Load] PLY grid={W_p}x{H_p}, mm/px={mm_per_px}, ortho_err={ortho_err:.2e}", flush=True)
@@ -173,12 +172,8 @@ def main() -> None:
     # 2. Build embroidery exclusion mask & pure white cloth fit mask
     t_m = time.perf_counter()
     col_1, row_1 = np.meshgrid(np.arange(W_p, dtype=np.float32), np.arange(H_p, dtype=np.float32))
-    dng_x_1, dng_y_1 = map_ply_grid_to_dng(col_1, row_1, flow_dx, flow_dy, H_ply_to_dng)
-    emb_mask_raw = np.clip(
-        bilinear_sample_f32(dng_feat, dng_x_1.astype(np.float32), dng_y_1.astype(np.float32)),
-        0.0,
-        1.0,
-    )
+    emb_mask_raw, photo_valid = sample_photo(dng_feat, col_1, row_1, flow_dx, flow_dy, H_ply_to_dng)
+    measured = valid_mask & photo_valid
     emb_mask = emb_mask_raw > EMB_THRESH
     from scipy.ndimage import binary_fill_holes
 
@@ -189,11 +184,11 @@ def main() -> None:
     k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * EMB_DILATE_PX + 1, 2 * EMB_DILATE_PX + 1))
     emb_exclude_mask = cv2.dilate(emb_filled, k_dil).astype(bool)
 
-    nhf_cloth_p90 = float(np.percentile(normal_hf[valid_mask & (~emb_exclude_mask)], 90))
+    nhf_cloth_p90 = float(np.percentile(normal_hf[measured & (~emb_exclude_mask)], 90))
     gap_cloth_anchor = (
-        valid_mask & (emb_filled == 0) & (emb_mask_raw < GAP_EMB_THRESH) & (normal_hf < nhf_cloth_p90)
+        measured & (emb_filled == 0) & (emb_mask_raw < GAP_EMB_THRESH) & (normal_hf < nhf_cloth_p90)
     )
-    cloth_fit_mask = (valid_mask & (~emb_exclude_mask)) | gap_cloth_anchor
+    cloth_fit_mask = (measured & (~emb_exclude_mask)) | gap_cloth_anchor
 
     emb_eval_mask = valid_mask & (emb_mask_raw > 0.35)
     emb_eval_55 = valid_mask & (emb_mask_raw > 0.55)
@@ -404,6 +399,7 @@ def main() -> None:
         fv=fv,
         cloth_fit_mask=cloth_fit_mask,
         emb_mask=emb_mask,
+        photo_valid=photo_valid,
     )
 
     if args.ply_only:

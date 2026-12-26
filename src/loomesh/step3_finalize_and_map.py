@@ -13,13 +13,13 @@ try:
     from .io_ply import write_colors
     from .options import PipelineConfig, add_rbf_options
     from .paths import ArtifactPaths
-    from .warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
+    from .warp import sample_photo
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from io_ply import write_colors
     from options import PipelineConfig, add_rbf_options
     from paths import ArtifactPaths
-    from warp import bilinear_sample_rgb_u8, map_ply_grid_to_dng
+    from warp import sample_photo
 
 
 def main() -> None:
@@ -44,7 +44,8 @@ def main() -> None:
     # ---------------------------------------------------------------------------
     # 1. Load upstream data & homography from Step A-B
     # ---------------------------------------------------------------------------
-    al = np.load(AP.coarse_alignment if _args.from_coarse else AP.alignment_result)
+    with np.load(AP.coarse_alignment if _args.from_coarse else AP.alignment_result) as archive:
+        al = {k: archive[k] for k in archive.files if k.startswith(("H_", "coarse_", "metrics_"))}
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
     H_init = al["H_init"].astype(np.float64)
     frame = np.load(os.path.join(WORK, "ply_frame.npz"))
@@ -324,21 +325,6 @@ def main() -> None:
             flush=True,
         )
 
-    np.savez_compressed(
-        os.path.join(WORK, "alignment_result.npz"),
-        H_ply_to_dng=H_ply_to_dng,
-        H_init=H_init,
-        flow_dx=flow_dx,
-        flow_dy=flow_dy,
-        chosen_mode=np.array(chosen_mode),
-        coarse_best_combo=al["coarse_best_combo"],
-        coarse_flip=al["coarse_flip"],
-        coarse_angle_deg=al["coarse_angle_deg"],
-        coarse_scale=al["coarse_scale"],
-        coarse_top3_ncc=al["coarse_top3_ncc"],
-        metrics_json=np.array(json.dumps(metrics)),
-    )
-
     # ---------------------------------------------------------------------------
     # 3. Render final align_check.png and closeup_check.png
     # ---------------------------------------------------------------------------
@@ -504,7 +490,7 @@ def main() -> None:
     b10, b11, b12 = float(basis[1, 0]), float(basis[1, 1]), float(basis[1, 2])
     ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
 
-    n_verts = 0
+    vertex_masks = []
     chunk_size = 500_000
     n_oob = 0
     emb_rgb_sum = np.zeros(3, dtype=np.float64)
@@ -525,18 +511,13 @@ def main() -> None:
         col = (u - u_min) * inv_res
         row = (v_max - v) * inv_res
 
-        dng_x, dng_y = map_ply_grid_to_dng(col, row, flow_dx, flow_dy, H_ply_to_dng)
-
-        oob = (dng_x < 0.0) | (dng_x > W_d - 1.0) | (dng_y < 0.0) | (dng_y > H_d - 1.0)
-        n_oob += int(oob.sum())
-
-        rgb = bilinear_sample_rgb_u8(dng_rgb, dng_x, dng_y)
+        rgb, valid = sample_photo(dng_rgb, col, row, flow_dx, flow_dy, H_ply_to_dng)
+        vertex_masks.append(valid)
+        n_oob += len(valid) - int(valid.sum())
         total_rgb_sum += rgb.sum(axis=0)
-        dng_ix = np.clip(np.rint(dng_x).astype(np.int32), 0, W_d - 1)
-        dng_iy = np.clip(np.rint(dng_y).astype(np.int32), 0, H_d - 1)
-        fval = dng_feat[dng_iy, dng_ix]
+        fval, _ = sample_photo(dng_feat, col, row, flow_dx, flow_dy, H_ply_to_dng)
         is_emb = fval > 0.55
-        is_bg = (fval == 0.0) & (~oob)
+        is_bg = (fval == 0.0) & valid
         if is_emb.any():
             emb_rgb_sum += rgb[is_emb].sum(axis=0)
             emb_cnt += int(is_emb.sum())
@@ -551,13 +532,33 @@ def main() -> None:
         return rgb
 
     n_verts = write_colors(PLY_IN, PLY_OUT, sample_colors, chunk_size=chunk_size)
+    metrics.update(invalid_vertices=n_oob, valid_fraction=1 - n_oob / n_verts, invalid_color="zero")
+    np.savez_compressed(
+        os.path.join(WORK, "alignment_result.npz"),
+        H_ply_to_dng=H_ply_to_dng,
+        H_init=H_init,
+        vertex_valid=np.concatenate(vertex_masks),
+        flow_dx=flow_dx,
+        flow_dy=flow_dy,
+        chosen_mode=np.array(chosen_mode),
+        coarse_best_combo=al["coarse_best_combo"],
+        coarse_flip=al["coarse_flip"],
+        coarse_angle_deg=al["coarse_angle_deg"],
+        coarse_scale=al["coarse_scale"],
+        coarse_top3_ncc=al["coarse_top3_ncc"],
+        metrics_json=np.array(json.dumps(metrics)),
+    )
+
     t_ply_elapsed = time.time() - t_ply
     out_size = os.path.getsize(PLY_OUT)
     print(f"\n[PLY Verify] Done in {t_ply_elapsed:.2f}s", flush=True)
     print(f"  Input size : {orig_size:,} bytes", flush=True)
     print(f"  Output size: {out_size:,} bytes (header and stride validated)", flush=True)
-    print(f"  Clamped OOB: {n_oob:,} / {n_verts:,} ({100.0 * n_oob / n_verts:.4f}%)", flush=True)
-    print(f"  Mean RGB overall   : {np.round(total_rgb_sum / n_verts, 2).tolist()}", flush=True)
+    print(f"  Invalid vertices: {n_oob:,} / {n_verts:,} ({100.0 * n_oob / n_verts:.4f}%)", flush=True)
+    print(
+        f"  Mean RGB valid   : {np.round(total_rgb_sum / max(n_verts - n_oob, 1), 2).tolist()}",
+        flush=True,
+    )
     print(
         f"  Mean RGB white cloth: {np.round(bg_rgb_sum / max(bg_cnt, 1), 2).tolist()} (n={bg_cnt:,})",
         flush=True,
@@ -573,19 +574,6 @@ def main() -> None:
             f"  Emb RGB p10/p50/p90 : p10={np.percentile(es, 10, axis=0).round(1).tolist()} p50={np.percentile(es, 50, axis=0).round(1).tolist()} p90={np.percentile(es, 90, axis=0).round(1).tolist()}",
             flush=True,
         )
-        # Check color diversity (G-R and B-R and channel std)
-        print(
-            f"  Emb R<G frac={float((es[:, 1] > es[:, 0]).mean()):.3f}, R<B frac={float((es[:, 2] > es[:, 0]).mean()):.3f}, G>B frac={float((es[:, 1] > es[:, 2]).mean()):.3f}",
-            flush=True,
-        )
-    if bg_samples:
-        bs = np.vstack(bg_samples)
-        sat = (bs.max(axis=1) - bs.min(axis=1)).astype(np.float32)
-        print(
-            f"  Cloth RGB p50={np.percentile(bs, 50, axis=0).round(1).tolist()}, median(max-min)={float(np.median(sat)):.1f}",
-            flush=True,
-        )
-
     print(f"\nALL DONE in {time.time() - t0:.2f}s", flush=True)
 
 

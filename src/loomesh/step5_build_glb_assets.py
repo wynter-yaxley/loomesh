@@ -25,13 +25,13 @@ try:
     from .geometry import compute_upright_rotation_2d, pixel_uv
     from .io_ply import vertex_layout
     from .paths import ArtifactPaths
-    from .warp import bilinear_sample_f32, bilinear_sample_rgb_u8, map_ply_grid_to_dng
+    from .warp import bilinear_sample_f32, sample_photo, selected_flow
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from geometry import compute_upright_rotation_2d, pixel_uv
     from io_ply import vertex_layout
     from paths import ArtifactPaths
-    from warp import bilinear_sample_f32, bilinear_sample_rgb_u8, map_ply_grid_to_dng
+    from warp import bilinear_sample_f32, sample_photo, selected_flow
 
 
 # 1.5x matches effective DNG density (~1.30 DNG px / PLY px) without bloated GLB size
@@ -53,7 +53,6 @@ def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> n
     return out
 
 
-# Exact copies of bilinear samplers from step3_finalize_and_map.py
 def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 4) -> np.ndarray:
     """Fill pixels outside mask (within radius_px) with nearest valid pixel color to prevent dark seams."""
     out = img.copy()
@@ -155,6 +154,16 @@ def aggregate_high_res_normals(
     return N_high, closed_mask
 
 
+def _save_validity(ap, valid_hr, measured, valid_mask, feat_valid):
+    np.savez_compressed(
+        ap.texture_validity,
+        albedo=valid_hr & measured,
+        feature=valid_mask & feat_valid,
+        invalid_albedo=int((valid_hr & ~measured).sum()),
+        invalid_feature=int((valid_mask & ~feat_valid).sum()),
+    )
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
         description="Step 5a: Build high-res PBR textures and regular mesh for GLB"
@@ -177,10 +186,9 @@ def main() -> None:
     al = np.load(ap.alignment_result)
 
     H_ply_to_dng = al["H_ply_to_dng"].astype(np.float64)
-    flow_dx = al["flow_dx"].astype(np.float32)
-    flow_dy = al["flow_dy"].astype(np.float32)
 
     height_map = maps["height_map"].astype(np.float32)
+    flow_dx, flow_dy = selected_flow(al, height_map.shape)
     valid_mask = maps["valid_mask"].astype(bool)
     inner_mask = maps["inner_mask"].astype(bool)
 
@@ -211,15 +219,12 @@ def main() -> None:
     row_1d = (1.0 - v_uv_a) * float(H_p) - 0.5
     col_a, row_a = np.meshgrid(col_1d, row_1d)
 
-    dng_x_a, dng_y_a = map_ply_grid_to_dng(col_a, row_a, flow_dx, flow_dy, H_ply_to_dng)
-    oob_a = (dng_x_a < 0.0) | (dng_x_a > W_d - 1.0) | (dng_y_a < 0.0) | (dng_y_a > H_d - 1.0)
-    albedo_rgb = bilinear_sample_rgb_u8(dng_rgb, dng_x_a, dng_y_a)
-
+    albedo_rgb, measured = sample_photo(dng_rgb, col_a, row_a, flow_dx, flow_dy, H_ply_to_dng)
     # Dilate valid cloth edge 6 px outward on supersampled albedo to eliminate seam bleeding
     valid_hr = cv2.resize(
         valid_mask.astype(np.uint8), (W_a, H_a), interpolation=cv2.INTER_NEAREST
     ).astype(bool)
-    albedo_rgb = dilate_outside_mask_rgb(albedo_rgb, valid_hr, radius_px=6)
+    albedo_rgb = dilate_outside_mask_rgb(albedo_rgb, valid_hr & measured, radius_px=6)
 
     albedo_path = ap.albedo_png
     cv2.imwrite(
@@ -227,19 +232,19 @@ def main() -> None:
     )
     print(
         f"[Albedo] {W_a}x{H_a} saved ({albedo_path.stat().st_size:,} B, {time.perf_counter() - t_alb:.2f}s) | "
-        f"OOB_in_valid={int((oob_a & valid_hr).sum()):,}, mean_RGB={np.round(albedo_rgb[valid_hr].mean(axis=0), 1).tolist()}",
+        f"OOB_in_valid={int((~measured & valid_hr).sum()):,}, mean_RGB={np.round(albedo_rgb[valid_hr].mean(axis=0), 1).tolist()}",
         flush=True,
     )
 
     # 3. Build roughness.png (glTF metallicRoughness RGB: R=0, G=Roughness, B=0)
     t_r = time.perf_counter()
     col_1, row_1 = np.meshgrid(np.arange(W_p, dtype=np.float32), np.arange(H_p, dtype=np.float32))
-    dng_x_1, dng_y_1 = map_ply_grid_to_dng(col_1, row_1, flow_dx, flow_dy, H_ply_to_dng)
-    feat_w = bilinear_sample_f32(dng_feat, dng_x_1.astype(np.float32), dng_y_1.astype(np.float32))
+    feat_w, feat_valid = sample_photo(dng_feat, col_1, row_1, flow_dx, flow_dy, H_ply_to_dng)
+    _save_validity(ap, valid_hr, measured, valid_mask, feat_valid)
     feat_w = np.clip(feat_w, 0.0, 1.0)
     feat_w = gaussian_filter(feat_w, sigma=ROUGH_SMOOTH_SIGMA_PX, mode="nearest")
     feat_w = np.clip(feat_w, 0.0, 1.0)
-    feat_w[~valid_mask] = 0.0
+    feat_w[~valid_mask | ~feat_valid] = 0.0
 
     rough_f = ROUGH_CLOTH - (ROUGH_CLOTH - ROUGH_SILK) * feat_w
     rough_u8 = np.clip(np.rint(rough_f * 255.0), 0, 255).astype(np.uint8)

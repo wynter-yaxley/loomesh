@@ -25,7 +25,7 @@ HELPERS = {
     "5a": ("geometry", "warp", "io_ply"),
     "6a": ("geometry", "warp", "io_ply"),
 }
-REVISIONS = {"1": 2}
+REVISIONS = {"1": 2, "3b": 2, "5a": 2, "6a": 2}
 
 
 @dataclass(frozen=True)
@@ -125,7 +125,7 @@ def plan(
             "5a",
             "step5_build_glb_assets",
             "1 2 3b",
-            "albedo_png roughness_png"
+            "albedo_png roughness_png texture_validity"
             + (" mesh_data normal_png assets_meta glb_normal_preview" if full else ""),
             [] if full else ["--textures-only"],
         )

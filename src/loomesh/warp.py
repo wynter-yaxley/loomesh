@@ -54,18 +54,53 @@ def map_ply_grid_to_dng(
     flow_dy: np.ndarray,
     H_ply_to_dng: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Exact same mapping as step3_finalize_and_map.py:
-    (col, row) -> +(flow_dx, flow_dy) -> H_ply_to_dng -> (dng_x, dng_y)
-    """
-    dxf = bilinear_sample_f32(flow_dx, col, row)
-    dyf = bilinear_sample_f32(flow_dy, col, row)
-    col_s = col.astype(np.float64) + dxf.astype(np.float64)
-    row_s = row.astype(np.float64) + dyf.astype(np.float64)
-
+    """Displace on the scan grid before projection. Invalid projections return NaN."""
+    valid = _inside(col, row, flow_dx.shape)
+    x, y = np.where(valid, col, 0.0), np.where(valid, row, 0.0)
+    x1 = x.astype(np.float64) + bilinear_sample_f32(flow_dx, x, y)
+    y1 = y.astype(np.float64) + bilinear_sample_f32(flow_dy, x, y)
     H = H_ply_to_dng
-    hx = H[0, 0] * col_s + H[0, 1] * row_s + H[0, 2]
-    hy = H[1, 0] * col_s + H[1, 1] * row_s + H[1, 2]
-    hw = H[2, 0] * col_s + H[2, 1] * row_s + H[2, 2]
-    dng_x = hx / hw
-    dng_y = hy / hw
-    return dng_x, dng_y
+    with np.errstate(invalid="ignore", over="ignore"):
+        den = H[2, 0] * x1 + H[2, 1] * y1 + H[2, 2]
+        valid &= np.isfinite(den) & (np.abs(den) > 1e-10)
+
+        def project(i):
+            v = H[i, 0] * x1 + H[i, 1] * y1 + H[i, 2]
+            return np.divide(v, den, where=valid, out=np.full_like(den, np.nan))
+
+        return project(0), project(1)
+
+
+def _inside(x, y, shape):
+    h, w = shape[:2]
+    return (x >= 0) & (x <= w - 1) & (y >= 0) & (y <= h - 1)
+
+
+def sample_photo(
+    image: np.ndarray,
+    col: np.ndarray,
+    row: np.ndarray,
+    flow_dx: np.ndarray,
+    flow_dy: np.ndarray,
+    H: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Bilinear RGB or scalar samples and a measurement mask. Fill invalid samples with zero."""
+    x, y = map_ply_grid_to_dng(col, row, flow_dx, flow_dy, H)
+    valid = _inside(x, y, image.shape)
+    sample = bilinear_sample_rgb_u8 if image.ndim == 3 else bilinear_sample_f32
+    values = sample(image, np.where(valid, x, 0.0), np.where(valid, y, 0.0))
+    values[~valid] = 0
+    return values, valid
+
+
+def selected_flow(alignment: dict, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    """Respect H-only decisions even in older archives containing diagnostic flow."""
+    mode = str(alignment.get("chosen_mode", "legacy"))
+    if mode == "homog":
+        return np.zeros(shape, np.float32), np.zeros(shape, np.float32)
+    if mode not in {"homog_plus_flow", "homog_plus_rbf", "legacy"}:
+        raise ValueError("unknown alignment mode")
+    dx, dy = alignment["flow_dx"], alignment["flow_dy"]
+    if dx.shape != shape or dy.shape != shape:
+        raise ValueError("incompatible flow grid")
+    return dx, dy
