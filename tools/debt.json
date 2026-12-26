@@ -30,10 +30,10 @@
   "src/loomesh/step5_build_glb_assets.py:main:function": 350,
   "src/loomesh/step5_pack_and_verify_glb.py:draw_text:depth": 5,
   "src/loomesh/step5_pack_and_verify_glb.py:main:function": 154,
-  "src/loomesh/step6_flatten_cloth.py:main:complexity": 24,
+  "src/loomesh/step6_flatten_cloth.py:main:complexity": 23,
   "src/loomesh/step6_flatten_cloth.py:main:depth": 5,
-  "src/loomesh/step6_flatten_cloth.py:main:function": 666,
-  "src/loomesh/step6_flatten_cloth.py:module": 754,
+  "src/loomesh/step6_flatten_cloth.py:main:function": 610,
+  "src/loomesh/step6_flatten_cloth.py:module": 698,
   "src/loomesh/step6_pack_and_verify_flat_glb.py:draw_text:depth": 5,
   "src/loomesh/step6_pack_and_verify_flat_glb.py:main:function": 157,
   "tools/quality.py:check_layers:complexity": 14

@@ -24,9 +24,9 @@ HELPERS = {
     "3a": ("registration", "warp"),
     "3b": ("warp", "io_ply", "registration"),
     "5a": ("geometry", "warp", "io_ply"),
-    "6a": ("geometry", "warp", "io_ply"),
+    "6a": ("geometry", "warp", "io_ply", "surface"),
 }
-REVISIONS = {"1": 2, "3a": 3, "3b": 3, "5a": 2, "6a": 2}
+REVISIONS = {"1": 2, "3a": 3, "3b": 3, "5a": 2, "6a": 3}
 
 
 @dataclass(frozen=True)

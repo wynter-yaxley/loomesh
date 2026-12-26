@@ -19,15 +19,17 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy import sparse
 from scipy.ndimage import binary_closing, gaussian_filter
-from scipy.sparse.linalg import spsolve
 
 try:
     from .geometry import compute_upright_rotation_2d, flatten_normals, pixel_uv
     from .io_ply import atomic_output, inspect_ply
     from .options import PipelineConfig, add_flatten_options
     from .paths import ArtifactPaths
+    from .surface import EMB_THRESH, GAP_EMB_THRESH, cloth_anchors, fit_surfaces
+    from .surface import TPS_LAM1 as TPS_LAM1
+    from .surface import build_tps_operators as build_tps_operators
+    from .surface import downsample_weighted as downsample_weighted
     from .warp import bilinear_sample_f32, sample_photo, selected_flow
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,14 +37,14 @@ except ImportError:
     from io_ply import atomic_output, inspect_ply
     from options import PipelineConfig, add_flatten_options
     from paths import ArtifactPaths
+    from surface import EMB_THRESH, GAP_EMB_THRESH, cloth_anchors, fit_surfaces
+    from surface import TPS_LAM1 as TPS_LAM1
+    from surface import build_tps_operators as build_tps_operators
+    from surface import downsample_weighted as downsample_weighted
     from warp import bilinear_sample_f32, sample_photo, selected_flow
 
-# Flattening parameters (tuned via sweep on 257x234 TPS grid)
+# Compatibility for callers using the original 0.15 mm reference grid.
 TPS_STEP = 8
-EMB_THRESH = 0.08
-EMB_DILATE_PX = 10  # 1.50 mm margin around embroidery contours
-GAP_EMB_THRESH = 0.03  # pure white cloth bays inside petals
-TPS_LAM1 = 1e-4
 
 # GLB mesh / normal settings matching step5_build_glb_assets.py
 MESH_STEP = 4
@@ -58,62 +60,59 @@ def norm_gaussian_filter(arr: np.ndarray, mask_f: np.ndarray, sigma: float) -> n
     return out
 
 
-def build_tps_operators(gh: int, gw: int):
-    """Build sparse 1st-order gradient energy G and 2nd-order thin-plate bending energy B."""
-    n = gh * gw
-    idx = np.arange(n, dtype=np.int32).reshape(gh, gw)
+def _relief_stats(values, levels):
+    if values.size == 0:
+        return None, []
+    return round(float(values.mean()), 4), [round(float(x), 4) for x in np.percentile(values, levels)]
 
-    r_x = np.repeat(np.arange(gh * (gw - 1)), 2)
-    c_x = np.stack([idx[:, :-1].ravel(), idx[:, 1:].ravel()], axis=1).ravel()
-    Dx = sparse.csr_matrix((np.tile([-1.0, 1.0], gh * (gw - 1)), (r_x, c_x)), shape=(gh * (gw - 1), n))
 
-    r_y = np.repeat(np.arange((gh - 1) * gw), 2)
-    c_y = np.stack([idx[:-1, :].ravel(), idx[1:, :].ravel()], axis=1).ravel()
-    Dy = sparse.csr_matrix((np.tile([-1.0, 1.0], (gh - 1) * gw), (r_y, c_y)), shape=((gh - 1) * gw, n))
-    G = (Dx.T @ Dx + Dy.T @ Dy).tocsc()
+def _sweep_record(hf, anchors, regions, elapsed, fit):
+    cf = hf[anchors]
+    cp = np.percentile(cf, [1, 99])
+    record = {
+        **fit,
+        "solve_sec": round(elapsed, 2),
+        "cloth_std_mm": round(float(cf.std()), 5),
+        "cloth_p99_p1_mm": round(float(cp[1] - cp[0]), 5),
+    }
+    for name, mask in regions.items():
+        avg, levels = _relief_stats(hf[mask], [10, 50, 90, 95])
+        record[name + "_mean_mm"] = avg
+        record[name + "_p10_50_90_95_mm"] = levels
+    return record
 
-    r_xx = np.repeat(np.arange(gh * (gw - 2)), 3)
-    c_xx = np.stack([idx[:, :-2].ravel(), idx[:, 1:-1].ravel(), idx[:, 2:].ravel()], axis=1).ravel()
-    Dxx = sparse.csr_matrix(
-        (np.tile([1.0, -2.0, 1.0], gh * (gw - 2)), (r_xx, c_xx)), shape=(gh * (gw - 2), n)
+
+def _solve_cloth(height_map, cloth_fit_mask, mm_per_px, config, emb_eval_mask, emb_eval_55):
+    sweep_results = []
+    f_full_chosen = None
+    # Auto-detect main motif region (largest connected component of emb_eval_mask)
+    _n_cc, _cc_lbl, _cc_st, _ = cv2.connectedComponentsWithStats(
+        emb_eval_mask.astype(np.uint8), connectivity=8
     )
+    if _n_cc > 1:
+        _best_cid = 1 + int(np.argmax(_cc_st[1:, cv2.CC_STAT_AREA]))
+        main_motif_mask = (_cc_lbl == _best_cid) & emb_eval_mask
+    else:
+        main_motif_mask = emb_eval_mask
 
-    r_yy = np.repeat(np.arange((gh - 2) * gw), 3)
-    c_yy = np.stack([idx[:-2, :].ravel(), idx[1:-1, :].ravel(), idx[2:, :].ravel()], axis=1).ravel()
-    Dyy = sparse.csr_matrix(
-        (np.tile([1.0, -2.0, 1.0], (gh - 2) * gw), (r_yy, c_yy)), shape=((gh - 2) * gw, n)
-    )
+    ts = time.perf_counter()
+    regions = {"emb35": emb_eval_mask, "emb55": emb_eval_55, "flower": main_motif_mask}
+    for f_full, fit in fit_surfaces(height_map, cloth_fit_mask, mm_per_px, config.candidates):
+        rec = _sweep_record(height_map - f_full, cloth_fit_mask, regions, time.perf_counter() - ts, fit)
+        sweep_results.append(rec)
+        print(
+            f"  lam2={fit['lam2']:.2f} | cloth std={rec['cloth_std_mm']:.5f} mm | "
+            f"embroidery mean={rec['emb35_mean_mm']} mm",
+            flush=True,
+        )
+        if fit["lam2"] == config.lam2:
+            f_full_chosen = f_full
+            selected = fit
+        ts = time.perf_counter()
 
-    r_xy = np.repeat(np.arange((gh - 1) * (gw - 1)), 4)
-    c_xy = np.stack(
-        [idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel()],
-        axis=1,
-    ).ravel()
-    Dxy = sparse.csr_matrix(
-        (np.tile([1.0, -1.0, -1.0, 1.0], (gh - 1) * (gw - 1)), (r_xy, c_xy)),
-        shape=((gh - 1) * (gw - 1), n),
-    )
-    B = (Dxx.T @ Dxx + 2.0 * (Dxy.T @ Dxy) + Dyy.T @ Dyy).tocsc()
-    return G, B
-
-
-def downsample_weighted(arr: np.ndarray, mask: np.ndarray, step: int) -> tuple[np.ndarray, np.ndarray]:
-    H_p, W_p = arr.shape
-    gh = (H_p + step - 1) // step
-    gw = (W_p + step - 1) // step
-    rr = np.arange(H_p) // step
-    cc = np.arange(W_p) // step
-    gidx = (rr[:, None] * gw + cc[None, :]).ravel()
-    m = mask.ravel()
-    tot = np.bincount(gidx, minlength=gh * gw)
-    cnt = np.bincount(gidx[m], minlength=gh * gw)
-    sh = np.bincount(gidx[m], weights=arr.ravel()[m].astype(np.float64), minlength=gh * gw)
-    h_ds = np.zeros(gh * gw, dtype=np.float64)
-    w_ds = np.zeros(gh * gw, dtype=np.float64)
-    ok = cnt > 0
-    h_ds[ok] = sh[ok] / cnt[ok]
-    w_ds[ok] = cnt[ok] / tot[ok]
-    return h_ds.reshape(gh, gw), w_ds.reshape(gh, gw)
+    if f_full_chosen is None or not np.isfinite(f_full_chosen).all():
+        raise ValueError("Invalid fitted TPS surface")
+    return f_full_chosen, selected, sweep_results, main_motif_mask
 
 
 def main() -> None:
@@ -175,104 +174,30 @@ def main() -> None:
     emb_mask_raw, photo_valid = sample_photo(dng_feat, col_1, row_1, flow_dx, flow_dy, H_ply_to_dng)
     measured = valid_mask & photo_valid
     emb_mask = emb_mask_raw > EMB_THRESH
-    from scipy.ndimage import binary_fill_holes
-
-    # Fill strictly enclosed holes inside solid embroidery motifs (e.g. interior background cutouts)
-    # so they are never misclassified as flat background cloth anchors during TPS fitting.
-    # Open bays between separate leaves/petals are NOT closed holes and remain unaffected.
-    emb_filled = binary_fill_holes(emb_mask).astype(np.uint8)
-    k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * EMB_DILATE_PX + 1, 2 * EMB_DILATE_PX + 1))
-    emb_exclude_mask = cv2.dilate(emb_filled, k_dil).astype(bool)
-
-    nhf_cloth_p90 = float(np.percentile(normal_hf[measured & (~emb_exclude_mask)], 90))
-    gap_cloth_anchor = (
-        measured & (emb_filled == 0) & (emb_mask_raw < GAP_EMB_THRESH) & (normal_hf < nhf_cloth_p90)
-    )
-    cloth_fit_mask = (measured & (~emb_exclude_mask)) | gap_cloth_anchor
-
+    cloth_fit_mask, support = cloth_anchors(emb_mask_raw, measured, normal_hf, mm_per_px)
+    nhf_cloth_p90 = support["gap_nhf_p90"]
+    dilate_px = support["dilate_px"]
     emb_eval_mask = valid_mask & (emb_mask_raw > 0.35)
     emb_eval_55 = valid_mask & (emb_mask_raw > 0.55)
+    if not args.ply_only and not emb_eval_55.any():
+        raise ValueError("insufficient embroidery support for normal verification")
     raw_c = height_map[cloth_fit_mask]
     raw_p1, raw_p50, raw_p99 = np.percentile(raw_c, [1, 50, 99])
     raw_std = float(raw_c.std())
     raw_p99_p1 = float(raw_p99 - raw_p1)
     print(
         f"[Mask] emb>0.08={int((valid_mask & emb_mask).sum()):,}, "
-        f"cloth_fit={int(cloth_fit_mask.sum()):,} (gaps_added={int((gap_cloth_anchor & emb_exclude_mask).sum()):,}, "
+        f"cloth_fit={int(cloth_fit_mask.sum()):,} (gaps_added={support['gap_count']:,}, "
         f"nhf_p90={nhf_cloth_p90:.4f}) | {time.perf_counter() - t_m:.2f}s\n"
         f"  RAW cloth: std={raw_std:.4f} mm, p1={raw_p1:.4f}, p50={raw_p50:.4f}, p99={raw_p99:.4f}, p99-p1={raw_p99_p1:.4f} mm",
         flush=True,
     )
 
-    # 3. Weighted biharmonic thin-plate spline fit on step=8 grid
+    # 3. Weighted biharmonic fit in physical units.
     t_tps = time.perf_counter()
-    h_ds, w_ds = downsample_weighted(height_map, cloth_fit_mask, TPS_STEP)
-    gh, gw = h_ds.shape
-    G, B = build_tps_operators(gh, gw)
-    W_diag = sparse.diags(w_ds.ravel(), 0, format="csc")
-    rhs = (w_ds * h_ds).ravel()
-
-    yc_1d = (np.arange(H_p, dtype=np.float32) + 0.5) / float(TPS_STEP) - 0.5
-    xc_1d = (np.arange(W_p, dtype=np.float32) + 0.5) / float(TPS_STEP) - 0.5
-    mx = np.broadcast_to(xc_1d[None, :], (H_p, W_p)).astype(np.float32)
-    my = np.broadcast_to(yc_1d[:, None], (H_p, W_p)).astype(np.float32)
-
-    sweep_results = []
-    f_full_chosen = None
-    # Auto-detect main motif region (largest connected component of emb_eval_mask)
-    _n_cc, _cc_lbl, _cc_st, _ = cv2.connectedComponentsWithStats(
-        emb_eval_mask.astype(np.uint8), connectivity=8
+    f_full, selected, sweep_results, main_motif_mask = _solve_cloth(
+        height_map, cloth_fit_mask, mm_per_px, config, emb_eval_mask, emb_eval_55
     )
-    if _n_cc > 1:
-        _best_cid = 1 + int(np.argmax(_cc_st[1:, cv2.CC_STAT_AREA]))
-        main_motif_mask = (_cc_lbl == _best_cid) & emb_eval_mask
-    else:
-        main_motif_mask = emb_eval_mask
-
-    print(
-        f"[TPS] Solving on {gw}x{gh} grid (step={TPS_STEP}, {TPS_STEP * mm_per_px:.2f} mm/cell)...",
-        flush=True,
-    )
-    for lam2 in config.candidates:
-        ts = time.perf_counter()
-        A = (W_diag + lam2 * B + TPS_LAM1 * G).tocsc()
-        f_ds = spsolve(A, rhs, permc_spec="MMD_AT_PLUS_A").reshape(gh, gw).astype(np.float32)
-        f_full = cv2.remap(f_ds, mx, my, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-        hf = height_map - f_full
-        cf = hf[cloth_fit_mask]
-        ef = hf[emb_eval_mask]
-        ef55 = hf[emb_eval_55]
-        fl = hf[main_motif_mask]
-        cp = np.percentile(cf, [1, 50, 99])
-        ep = np.percentile(ef, [10, 50, 90, 95])
-        ep55 = np.percentile(ef55, [10, 50, 90, 95])
-        flp = np.percentile(fl, [10, 50, 90, 95])
-        rec = {
-            "lam2": float(lam2),
-            "lam1": float(TPS_LAM1),
-            "solve_sec": round(time.perf_counter() - ts, 2),
-            "cloth_std_mm": round(float(cf.std()), 5),
-            "cloth_p99_p1_mm": round(float(cp[2] - cp[0]), 5),
-            "emb35_p10_50_90_95_mm": [round(float(x), 4) for x in ep],
-            "emb35_mean_mm": round(float(ef.mean()), 4),
-            "emb55_p10_50_90_95_mm": [round(float(x), 4) for x in ep55],
-            "emb55_mean_mm": round(float(ef55.mean()), 4),
-            "flower_p10_50_90_95_mm": [round(float(x), 4) for x in flp],
-            "flower_mean_mm": round(float(fl.mean()), 4),
-        }
-        sweep_results.append(rec)
-        print(
-            f"  lam2={lam2:4.1f} ({rec['solve_sec']:.2f}s) | cloth std={rec['cloth_std_mm']:.4f} p99-p1={rec['cloth_p99_p1_mm']:.4f} | "
-            f"emb>0.35 p10/50/90/95={rec['emb35_p10_50_90_95_mm']} mean={rec['emb35_mean_mm']:.4f} | "
-            f"flower mean={rec['flower_mean_mm']:.4f}",
-            flush=True,
-        )
-        if lam2 == lam2_chosen:
-            f_full_chosen = f_full
-
-    if f_full_chosen is None or not np.isfinite(f_full_chosen).all():
-        raise ValueError("Invalid fitted TPS surface")
-    f_full = f_full_chosen
     height_flat = (height_map - f_full).astype(np.float32)
 
     # Exact partial derivatives in local (u, v) frame (mm/mm):
@@ -400,6 +325,7 @@ def main() -> None:
         cloth_fit_mask=cloth_fit_mask,
         emb_mask=emb_mask,
         photo_valid=photo_valid,
+        diagnostics_json=json.dumps({**support, **selected, "sweep": sweep_results}, allow_nan=False),
     )
 
     if args.ply_only:
@@ -633,6 +559,8 @@ def main() -> None:
     neg_dres_dv = np.gradient(res_micro, axis=0) / mm_per_px
 
     chk_m = inner_mask & n_safe & (emb_mask_raw > 0.35)
+    if chk_m.sum() < 3:
+        raise ValueError("insufficient normal verification support")
     corr_tx_du = float(np.corrcoef(tx[chk_m], neg_dh_du[chk_m])[0, 1])
     corr_ty_dv = float(np.corrcoef(ty[chk_m], neg_dh_dv[chk_m])[0, 1])
     corr_micro_du = float(np.corrcoef(tx[chk_m], neg_dres_du[chk_m])[0, 1])
@@ -661,8 +589,10 @@ def main() -> None:
         str(normal_path), cv2.cvtColor(normal_rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]
     )
 
-    cloth_n = inner_mask & n_safe & (emb_mask_raw < 0.05)
+    cloth_n = inner_mask & photo_valid & n_safe & (emb_mask_raw < 0.05)
     emb_n = inner_mask & n_safe & (emb_mask_raw > 0.55)
+    if not cloth_n.any() or not emb_n.any():
+        raise ValueError("insufficient cloth or embroidery normal samples")
     cloth_rgb_mean = np.round(normal_rgb[cloth_n].mean(axis=0), 2).tolist()
     cloth_rgb_std = np.round(normal_rgb[cloth_n].std(axis=0), 2).tolist()
     emb_rgb_std = np.round(normal_rgb[emb_n].std(axis=0), 2).tolist()
@@ -712,15 +642,17 @@ def main() -> None:
         "roi_flower_m": roi_flower,
         "roi_bud_stem_m": roi_bud_stem,
         "tps_params": {
-            "grid_step": TPS_STEP,
-            "grid_shape_wh": [gw, gh],
+            "grid_step": selected["step_px"],
+            "grid_shape_wh": selected["grid_shape_wh"],
             "emb_thresh": EMB_THRESH,
-            "emb_dilate_px": EMB_DILATE_PX,
-            "emb_dilate_mm": round(EMB_DILATE_PX * mm_per_px, 3),
+            "emb_dilate_px": dilate_px,
+            "emb_dilate_mm": round(dilate_px * mm_per_px, 3),
             "gap_emb_thresh": GAP_EMB_THRESH,
             "gap_nhf_p90": round(nhf_cloth_p90, 5),
             "lam2_chosen": lam2_chosen,
-            "lam1": TPS_LAM1,
+            "lam1": selected["lam1"],
+            "effective_lam2": selected["effective_lam2"],
+            "anchor_support": support,
             "sweep": sweep_results,
         },
         "cloth_stats": {
@@ -790,7 +722,7 @@ def main() -> None:
         emb_mask.astype(np.uint8), levels=[0.5], colors="white", linewidths=0.55, alpha=0.85
     )
     axes[0, 1].set_title(
-        f"2. Fitted Biharmonic TPS Cloth f(u,v) (lam2={lam2_chosen}, dil={EMB_DILATE_PX}px)\n"
+        f"2. Fitted Biharmonic TPS Cloth f(u,v) (lam2={lam2_chosen}, dil={dilate_px}px)\n"
         f"white contour = emb_raw > {EMB_THRESH} (with pure white gap anchors)",
         fontsize=11,
         fontweight="bold",
