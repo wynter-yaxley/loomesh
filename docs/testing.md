@@ -1,6 +1,6 @@
 # 测试和科研验收
 
-[用例目录](test-catalog.json) 共 61 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 55 项，核心矩阵 51 项，资源和 Blender 各新增 2 个独立 ID。WEB-01 还须通过 Blender 作业中的浏览器对照。另有 2 项受控验收与 4 项后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
+[用例目录](test-catalog.json) 共 61 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 58 项，核心矩阵 53 项，资源 3 项，Blender 2 项。WEB-01 还须通过 Blender 作业中的浏览器对照。另有 2 项受控验收与 1 项后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
 
 在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
 

@@ -94,7 +94,7 @@ def test_required_m4_suites(tmp_path):
         for k, v in jobs.items()
     ]
     for group, module, identifiers in (
-        ("bench", "test_scale", {"PERF-02", "PERF-03"}),
+        ("bench", "test_scale", {"PERF-02", "PERF-03", "BENCH-06"}),
         ("blender", "test_exports", {"GLB-01", "GLB-02", "WEB-01"}),
     ):
         cases = required_cases(group)
@@ -117,10 +117,14 @@ def test_required_m4_suites(tmp_path):
         verify_all(rows, jobs, "new", [*states[:-1], "skipped"])
 
 
-def test_m5_requires_core_and_browser_evidence(tmp_path):
+def test_m5_and_benchmarks_require_all_evidence(tmp_path):
     xml = tmp_path / "missing.xml"
     for group, ids in [
-        ("core", ("PBR-01", "PBR-02", "WEB-01", "BENCH-01", "BENCH-02", "BENCH-03")),
+        (
+            "core",
+            ("PBR-01", "PBR-02", "WEB-01", "BENCH-01", "BENCH-02", "BENCH-03", "BENCH-04", "BENCH-05"),
+        ),
+        ("bench", ("BENCH-06",)),
         ("blender", ("WEB-01",)),
     ]:
         cases = required_cases(group)
