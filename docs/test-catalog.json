@@ -453,6 +453,54 @@
       "acceptance": "核对尺寸和材质语义，记录大小、解码时间、显存与细节损失，压缩版可选"
     },
     {
+      "milestone": "M5.5-A",
+      "suite": "science",
+      "id": "BENCH-01",
+      "test": "test_ablation_registration",
+      "fixture": "仿射和局部位移场的独立地标",
+      "acceptance": "三阶段对照及有效率、手性和 P95 满足 v1 协议"
+    },
+    {
+      "milestone": "M5.5-A",
+      "suite": "science",
+      "id": "BENCH-02",
+      "test": "test_ablation_cloth",
+      "fixture": "解析褶皱与留出底布、针脚",
+      "acceptance": "五种基底估计同区评价，检查底布、峰高、体积和峰位"
+    },
+    {
+      "milestone": "M5.5-A",
+      "suite": "science",
+      "id": "BENCH-03",
+      "test": "test_ablation_display",
+      "fixture": "固定噪声和线性光场",
+      "acceptance": "四组展示贴图对照，同时检查保护区、角误差和颜色 RMSE"
+    },
+    {
+      "milestone": "M5.5-B",
+      "suite": "policy",
+      "id": "BENCH-04",
+      "test": "test_benchmark_history",
+      "fixture": "独立运行记录与环境变动",
+      "acceptance": "同机同协议分组，错误数据、重复记录和环境混用不可采信"
+    },
+    {
+      "milestone": "M5.5-B",
+      "suite": "policy",
+      "id": "BENCH-05",
+      "test": "test_benchmark_alerts",
+      "fixture": "历史窗口、双阈值与复测",
+      "acceptance": "不足三次不比较，最近五次中位数、独立复测和异常隔离"
+    },
+    {
+      "milestone": "M5.5-B",
+      "suite": "bench",
+      "id": "BENCH-06",
+      "test": "test_benchmark_pipeline",
+      "fixture": "独立进程冷算和校验缓存",
+      "acceptance": "合成 DNG 到两版 GLB 与展平 PLY，核对准确度、峰值、阶段、吞吐与输出"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",

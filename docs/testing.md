@@ -173,3 +173,7 @@ PBR-01、PBR-02 和 WEB-01 进入每个核心环境。后两项新阶段的子�
 - WEB-01 在核心矩阵独立解读 GLB 的索引、物理尺寸、UV、切线帧和嵌入纹理，拒绝退化几何、错误纹理和损坏报告。外部测试同时要求 Khronos 零错误，并在 Chrome 的 Three.js GLTFLoader 中加载两种网格的 Blender、Python 全尺寸和 Python 限制贴图版。核对三角形、米制包围盒、材质、四角色块和已知方向光，亮暗差必须大于 50，区域均值与参考相差至多 5 个码值。
 
 本地浏览器测试复用第 4.4 节的 Blender 和 Node.js 环境。将 `CHROME_BIN` 指向本机 Chrome。可在独立目录安装 `gltf-validator@2.0.0-dev.3.10`、`three@0.180.0` 和 `playwright-core@1.56.1`，设置 `NODE_PATH` 指向该目录下的 node_modules。运行 `python -m pytest -q -s tests/blender --junitxml=reports/blender.xml`。浏览器沙箱只接收显式映射的合成文件与模块，使用 SwiftShader 进行 WebGL 渲染。计时分别覆盖 GLB 解析至纹理解码、首次绘制至像素回读。几何缓冲字节按数组计，纹理占用按 RGBA8 和各级 mipmap 估算，未包含驱动、帧缓冲及重复分配。这些数值无法代表手机或目标博物馆终端的物理显存和帧率。
+
+## M5.5 基准验收
+
+[BENCH-01 至 06](benchmarks.md) 分别验证三类合成消融、固定机历史、告警复测及端到端资源。新增目录项按通过反例和 CI 接入情况启用。C、D 依赖 [独立采集、标注与复核](capture-checklist.md)，不得用公开结果填充 REAL-01 或 REAL-02。

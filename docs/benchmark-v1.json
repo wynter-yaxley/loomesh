@@ -1,0 +1,29 @@
+{
+  "protocol": "loomesh-synthetic-v1",
+  "references": {
+    "prototype": "81d90442a25dcd9c9dba93096f46e57c12047d28",
+    "M3": "738c56598bd2ebdda5e1362c49596b9207b12b03",
+    "M4": "65e789ee91f38e0e43fe1f9e5e113753f80989b8",
+    "M5": "0b70fd87dda9bfce0cd9664b2af025e5063c7286"
+  },
+  "registration": {
+    "seed": 2381,
+    "points": 256,
+    "smoothing": 400,
+    "limit_px": 20
+  },
+  "cloth": {
+    "spacing_mm": 0.15,
+    "lam2": 1,
+    "lowpass_mm": 2.4
+  },
+  "display": {
+    "seed": 810,
+    "sigma_mm": 0.18
+  },
+  "workloads": {
+    "small": 1,
+    "million": 21,
+    "workstation": 209
+  }
+}
