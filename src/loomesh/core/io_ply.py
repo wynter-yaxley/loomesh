@@ -9,8 +9,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
+# The CLI checks locks and file identities even on a complete cache hit.
+if TYPE_CHECKING:
+    import numpy as np
 
 _TYPES = dict(
     zip(
@@ -45,6 +48,8 @@ class Layout:
         return len(self.header) + self.n_verts * self.dtype.itemsize
 
     def colored(self) -> Layout:
+        import numpy as np
+
         if self.colors:
             return self
         nl = b"\r\n" if b"\r\n" in self.header else b"\n"
@@ -56,6 +61,8 @@ class Layout:
 
 def _validate_faces(path, offset, count, idx, vertex_limit):
     """Vectorize common runs of triangles; handle mixed polygons without reading the tail into RAM."""
+    import numpy as np
+
     if not count:
         return
     size = Path(path).stat().st_size
@@ -91,6 +98,8 @@ def _validate_faces(path, offset, count, idx, vertex_limit):
 
 
 def _vertex_schema(props: list[tuple[str, str]]) -> tuple[np.dtype, tuple[str, ...]]:
+    import numpy as np
+
     dtype = np.dtype(props)
     names = dtype.names
     if not names:
@@ -128,6 +137,8 @@ def _declarations(path, header):
 
 def inspect_ply(path: Path | str) -> Layout:
     """Require vertex first, optional indexed faces, and finite-size scalar vertex fields."""
+    import numpy as np
+
     props = []
     nv = nf = 0
     section = ""
@@ -221,6 +232,8 @@ def write_colors(
     chunk_size: int = 500_000,
 ) -> int:
     """Call sample on one structured vertex block at a time and replace just the RGB bytes."""
+    import numpy as np
+
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     src = inspect_ply(source)
