@@ -11,14 +11,14 @@ flowchart TB
   user["使用者 · Python / 终端"]
   subgraph A["Applications · 接收请求，接入外部程序"]
     cli["命令与参数<br/>cli · options"]
-    blender["Blender 打包、回导与渲染<br/>blender · cycles"]
+    blender["Blender 打包、回导与渲染<br/>blender · render_scan · cycles"]
   end
   api["公开 API · plan / run"]
   subgraph W["Workflows · 安排工作，核对结果"]
     plan["融合计划 · fusion"]
     run["隔离执行 · runner"]
     cache["目录、源码摘要与成功快照<br/>paths · sources · manifest"]
-    tasks["全局与局部配准 · 烘焙 · 展平"]
+    tasks["显影与扫描投影 · 全局与局部配准 · 烘焙 · 展平"]
     run --> plan
     run --> cache
   end
@@ -37,7 +37,7 @@ flowchart TB
   run -.-> launch
   launch --> tasks
   launch --> blender
-  launch --> source
+  tasks --> source
   tasks --> align
   tasks --> surface
   tasks --> asset
@@ -89,7 +89,7 @@ flowchart LR
 | 类别 | 命名规则 |
 |---|---|
 | Python 文件与包 | 小写 ASCII、数字和单下划线。模块以字母起始，保留 `__init__.py` 等约定名。新实现归入三层目录 |
-| 根目录旧接口 | `loomesh.plan`、`run`、原模块名与单步命令继续可用。步骤编号只出现在兼容入口、清单和诊断，不新增编号脚本 |
+| 根目录旧接口 | `loomesh.plan`、`run`、单步命令与原模块的公开导入保留。测试与工具直接引用定义所在模块。脚本内部别名与常量不属于 API。步骤编号只出现在兼容入口、清单和诊断，不新增编号脚本 |
 | 测试与工具 | `tests/<suite>/test_<topic>.py`，保留 conftest 和 Blender 探针。工具按职责命名 |
 | 文档与测试目录 | `docs/<topic-name>.md` 和 `docs/test-catalog.json`。仓库根目录保留双语 README、LICENSE 等标准文件 |
 

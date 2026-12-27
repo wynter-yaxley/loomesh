@@ -157,7 +157,7 @@ def test_neutral_fabric_rejects_margins_and_keeps_dark_lines():
     photo[90:170, 120:220] = (20, 80, 200)
     photo[170:183, 120:185] = 25
     response, info = extract_embroidery_response(photo)
-    assert info["color_components_kept"] == info["stem_components_kept"] == 1
+    assert info["color_components_kept"] == info["detail_components_kept"] == 1
     assert response[10, 10] == 0 and response[175, 150] > 0.9
 
 

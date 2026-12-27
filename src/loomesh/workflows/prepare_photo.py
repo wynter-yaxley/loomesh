@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from loomesh.core.imaging.dng import demosaic_gainmap, parse_gain_maps, read_dng_tags
-from loomesh.core.imaging.features import extract_embroidery_response
+from loomesh.core.imaging.features import detail_boxes, extract_embroidery_response
 from loomesh.core.imaging.radiometry import (
     adjust_neutral_balance_inplace,
     color_record,
@@ -91,15 +91,8 @@ def decode_dng(dng_path: Path, linear_path: Path | None = None) -> tuple[np.ndar
     return srgb_u8, stats
 
 
-def extract_embroidery_feature(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
-    response, info = extract_embroidery_response(srgb_u8)
-    if info.get("feature_mode") == "inner_panel_lab_delta_e":
-        print("[feat] Detected inner tinted silk panel -> using Lab Delta-E extractor")
-    return response, info
-
-
 def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, out_path: Path) -> None:
-    """Create ~1800px wide QC image: top side-by-side overview, bottom zoomed center crop for fine stems."""
+    """Create ~1800px wide QC image: top side-by-side overview, bottom zoomed center crop for fine details."""
     h, w, _ = srgb_u8.shape
     panel_w = 900
     panel_h = round(h * panel_w / w)
@@ -107,7 +100,7 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     left = cv2.resize(srgb_u8, (panel_w, panel_h), interpolation=cv2.INTER_AREA)
     feat_u8 = np.clip(np.rint(feat * 255.0), 0, 255).astype(np.uint8)
     right_gray = cv2.resize(feat_u8, (panel_w, panel_h), interpolation=cv2.INTER_AREA)
-    # Show heatmap (INFERNO) for instant clarity of soft values & stem continuity
+    # Show heatmap (INFERNO) for instant clarity of soft values & contour continuity
     right_bgr = cv2.applyColorMap(right_gray, cv2.COLORMAP_INFERNO)
     right = cv2.cvtColor(right_bgr, cv2.COLOR_BGR2RGB)
 
@@ -117,13 +110,8 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     cv2.rectangle(left, (int(x0 * sx), int(y0 * sy)), (int(x1 * sx), int(y1 * sy)), (255, 80, 0), 2)
     cv2.rectangle(right, (int(x0 * sx), int(y0 * sy)), (int(x1 * sx), int(y1 * sy)), (0, 255, 180), 2)
 
-    # Middle strip: zoomed crop covering flower + silvery sage leaf
-    cw = min(int(w * 0.34), int((x1 - x0) * 0.58))
-    ch = round(cw * 0.52)
-    cx = int(x0 * 0.42 + x1 * 0.58)
-    cy = int(y0 * 0.36 + y1 * 0.64)
-    cx0 = max(0, min(w - cw, cx - cw // 2))
-    cy0 = max(0, min(h - ch, cy - ch // 2))
+    (cx0, cy0, cx1, cy1), (tx0, ty0, tx1, ty1) = detail_boxes(feat, 2)
+    cw, ch = cx1 - cx0, cy1 - cy0
 
     # Show the same crop box on both overviews.
     for panel in (left, right):
@@ -144,31 +132,20 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     )
     crop_right = np.repeat(crop_feat[:, :, None], 3, axis=2)
 
-    # Bottom strip: check lower-left detail (for panel mode) or top arch stem (for white-cloth mode)
-    if feat_info.get("feature_mode") == "inner_panel_lab_delta_e":
-        tx0 = max(0, x0 - int(0.04 * (x1 - x0)))
-        tx1 = min(w, x0 + int((x1 - x0) * 0.45))
-        ty0 = max(0, y0 + int((y1 - y0) * 0.62))
-        ty1 = min(h, y1 + int(0.05 * (y1 - y0)))
-        bot_label_l = "Detail crop (bottom-left): sRGB"
-        bot_label_r = "Detail crop (bottom-left): dng_feat"
-        mid_label_l = "Main motif crop: sRGB"
-        mid_label_r = "Main motif crop: dng_feat (grayscale)"
-    else:
-        tx0, ty0 = max(0, x0 + int((x1 - x0) * 0.08)), max(0, y0 - int(h * 0.055))
-        tx1, ty1 = min(w, x0 + int((x1 - x0) * 0.62)), min(h, y0 + int(h * 0.085))
-        bot_label_l = "Top arch stem: sRGB"
-        bot_label_r = "Top arch stem: dng_feat"
-        mid_label_l = "Zoom crop: sRGB (flower & sage leaf)"
-        mid_label_r = "Zoom crop: dng_feat (grayscale)"
+    mid_label_l, mid_label_r = "Main motif (sRGB)", "Main motif (response)"
+    bot_label_l, bot_label_r = "Detail (sRGB)", "Detail (response)"
     cv2.rectangle(left, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2)
     cv2.rectangle(
         right, (int(tx0 * sx), int(ty0 * sy)), (int(tx1 * sx), int(ty1 * sy)), (255, 220, 0), 2
     )
-    stem_h = 300
-    stem_left = cv2.resize(srgb_u8[ty0:ty1, tx0:tx1], (panel_w, stem_h), interpolation=cv2.INTER_AREA)
-    stem_feat = cv2.resize(feat_u8[ty0:ty1, tx0:tx1], (panel_w, stem_h), interpolation=cv2.INTER_AREA)
-    stem_right = np.repeat(stem_feat[:, :, None], 3, axis=2)
+    detail_h = 300
+    detail_left = cv2.resize(
+        srgb_u8[ty0:ty1, tx0:tx1], (panel_w, detail_h), interpolation=cv2.INTER_AREA
+    )
+    detail_feat = cv2.resize(
+        feat_u8[ty0:ty1, tx0:tx1], (panel_w, detail_h), interpolation=cv2.INTER_AREA
+    )
+    detail_right = np.repeat(detail_feat[:, :, None], 3, axis=2)
 
     def label(panel, title, y, scale, color, outline=(20, 20, 20)):
         for ink, thickness in ((outline, 4), (color, 2)):
@@ -180,12 +157,12 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     label(right, "dng_feat (INFERNO, [0,1])", 36, 0.9, (255, 255, 255), (0, 0, 0))
     label(crop_left, mid_label_l, 34, 0.85, (0, 230, 255))
     label(crop_right, mid_label_r, 34, 0.85, (0, 230, 255), (0, 0, 0))
-    label(stem_left, bot_label_l, 32, 0.8, (255, 220, 0))
-    label(stem_right, bot_label_r, 32, 0.8, (255, 220, 0), (0, 0, 0))
+    label(detail_left, bot_label_l, 32, 0.8, (255, 220, 0))
+    label(detail_right, bot_label_r, 32, 0.8, (255, 220, 0), (0, 0, 0))
 
     top = np.hstack([left, right])
     mid = np.hstack([crop_left, crop_right])
-    bot = np.hstack([stem_left, stem_right])
+    bot = np.hstack([detail_left, detail_right])
     canvas = np.vstack([top, mid, bot])
     cv2.imwrite(str(out_path), cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
 
@@ -203,7 +180,7 @@ def prepare_photo(ap: ArtifactPaths) -> None:
     print("[save]", srgb_path, srgb_u8.shape)
     print("[stats]", json.dumps(color_stats, indent=2))
 
-    feat, feat_info = extract_embroidery_feature(srgb_u8)
+    feat, feat_info = extract_embroidery_response(srgb_u8)
     np.save(str(feat_path), feat)
     print("[save]", feat_path, feat.shape, feat.dtype)
     print("[feat]", json.dumps(feat_info, indent=2))

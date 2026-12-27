@@ -14,7 +14,6 @@ from loomesh.core.assets.mesh import (
     SurfaceMesh,
     build_surface_mesh,
     preview_center,
-    preview_regions,
 )
 from loomesh.core.assets.normals import (
     NormalAccumulator,
@@ -23,6 +22,7 @@ from loomesh.core.assets.normals import (
     normal_statistics,
 )
 from loomesh.core.assets.textures import ALBEDO_SCALE, bake_albedo, bake_roughness
+from loomesh.core.imaging.features import detail_boxes
 from loomesh.core.io_ply import vertex_layout
 from loomesh.core.registration.mapping import sample_photo, selected_flow
 from loomesh.core.surface.cloth import EMB_THRESH
@@ -39,7 +39,6 @@ class AlignedScan:
     valid: np.ndarray
     inner: np.ndarray
     scan_to_image: np.ndarray
-    photo_response: np.ndarray
     response: np.ndarray
     photo_valid: np.ndarray
 
@@ -62,7 +61,7 @@ def prepare_aligned_scan(ap: ArtifactPaths, *, textures: bool = False) -> Aligne
     response, measured = sample_photo(photo, col, row, dx, dy, transform)
     if textures:
         _write_albedo(ap, valid, dx, dy, transform, response, measured)
-    return AlignedScan(frame, height, valid, inner, transform, photo, response, measured)
+    return AlignedScan(frame, height, valid, inner, transform, response, measured)
 
 
 def write_texture(path: Path, rgb: np.ndarray) -> None:
@@ -102,7 +101,7 @@ def read_scan_normals(path: Path, frame: dict, grid_h: int, grid_w: int) -> Scan
 def save_surface_mesh(
     mesh: SurfaceMesh, scan: AlignedScan, path: Path
 ) -> tuple[dict, tuple[PixelBox, PixelBox]]:
-    """Keep the on-disk mesh schema and historical ROI keys for Blender and Python exporters."""
+    """Record the two data-driven camera targets in meters."""
     np.savez(
         path,
         vertices=mesh.vertices_m,
@@ -114,7 +113,7 @@ def save_surface_mesh(
     )
     low = mesh.vertices_m.min(axis=0)
     high = mesh.vertices_m.max(axis=0)
-    main, detail = preview_regions(scan.photo_response, scan.scan_to_image, scan.valid)
+    main, detail = detail_boxes(np.where(scan.valid, scan.response, 0), 2)
     return {
         "mesh_step": MESH_STEP,
         "mesh_verts": len(mesh.vertices_m),
@@ -124,8 +123,8 @@ def save_surface_mesh(
         "bbox_max_m": high.tolist(),
         "bbox_size_m": (high - low).tolist(),
         "rotation_deg": float(mesh.angle_deg),
-        "roi_flower_m": preview_center(mesh, scan.frame, scan.valid, main),
-        "roi_bud_stem_m": preview_center(mesh, scan.frame, scan.valid, detail),
+        "roi_motif_m": preview_center(mesh, scan.frame, scan.valid, main),
+        "roi_detail_m": preview_center(mesh, scan.frame, scan.valid, detail),
     }, (main, detail)
 
 

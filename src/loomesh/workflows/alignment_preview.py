@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from loomesh.core.imaging.features import detail_boxes
 from loomesh.core.registration.local import (
     LocalAlignment,
 )
@@ -94,53 +95,6 @@ def render_coarse_preview(
     )
 
     cv2.imwrite(str(path), canvas)
-
-
-def _preview_regions(dng_feat_arr, H_ply2dng, wp, hp):
-    """Build 4 non-overlapping diagnostic ROIs in PLY grid space from aligned upright DNG bbox."""
-    ys_d, xs_d = np.where(dng_feat_arr > 0.25)
-    if xs_d.size < 200:
-        ys_d, xs_d = np.where(dng_feat_arr > 0.10)
-    dx0, dx1 = float(np.percentile(xs_d, 0.5)), float(np.percentile(xs_d, 99.5))
-    dy0, dy1 = float(np.percentile(ys_d, 0.5)), float(np.percentile(ys_d, 99.5))
-    H_inv = np.linalg.inv(H_ply2dng)
-
-    def dng_to_ply(xd, yd):
-        p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
-        return float(p[0] / p[2]), float(p[1] / p[2])
-
-    # Measure motif span in PLY grid to size square closeup windows nicely
-    corners_p = np.array(
-        [
-            dng_to_ply(dx0, dy0),
-            dng_to_ply(dx1, dy0),
-            dng_to_ply(dx1, dy1),
-            dng_to_ply(dx0, dy1),
-        ]
-    )
-    span_p = float(
-        max(
-            corners_p[:, 0].max() - corners_p[:, 0].min(),
-            corners_p[:, 1].max() - corners_p[:, 1].min(),
-        )
-    )
-    half = int(np.clip(round(0.28 * span_p), 180, 320))
-
-    specs = [
-        ("Motif center", 0.52, 0.44),
-        ("Left stem & upper", 0.20, 0.44),
-        ("Bottom-left detail", 0.22, 0.85),
-        ("Right body & top", 0.78, 0.30),
-    ]
-    out = []
-    for name, rx, ry in specs:
-        cx_p, cy_p = dng_to_ply(dx0 + rx * (dx1 - dx0), dy0 + ry * (dy1 - dy0))
-        x0 = int(np.clip(round(cx_p) - half, 0, max(0, wp - 2 * half)))
-        y0 = int(np.clip(round(cy_p) - half, 0, max(0, hp - 2 * half)))
-        x1 = min(wp, x0 + 2 * half)
-        y1 = min(hp, y0 + 2 * half)
-        out.append((name, x0, y0, x1, y1))
-    return out
 
 
 def _label_final(canvas, metrics):
@@ -267,7 +221,6 @@ def render_alignment_preview(
     paths: ArtifactPaths,
     scan: ScanFeatures,
     bgr: np.ndarray,
-    response: np.ndarray,
     H: np.ndarray,
     alignment: LocalAlignment,
     spacing: float,
@@ -282,5 +235,7 @@ def render_alignment_preview(
     )
     _label_final(canvas, alignment.metrics)
     cv2.imwrite(str(paths.align_check), canvas)
-    regions = _preview_regions(response, H, cols, rows)
+    regions = [
+        (f"Detail {i}", *box) for i, box in enumerate(detail_boxes(alignment.corrected.solid, 4), 1)
+    ]
     cv2.imwrite(str(paths.closeup_check), _closeups(panels, regions, scan, alignment, spacing))

@@ -485,8 +485,8 @@ def _render_views(meta, verify_info, flat):
     max_xy = max(bdim.x, bdim.y)
 
     # ROI centers are invariant because object was exported & re-imported centered at origin
-    roi_flower = Vector(meta["roi_flower_m"])
-    roi_bud = Vector(meta["roi_bud_stem_m"])
+    roi_motif = Vector(meta["roi_motif_m"])
+    roi_detail = Vector(meta["roi_detail_m"])
 
     # Use world Z-up camera positions (note: Blender glTF importer restores Z-up automatically!)
     with tempfile.TemporaryDirectory() as td:
@@ -512,18 +512,18 @@ def _render_views(meta, verify_info, flat):
             idx=2,
         )
         p3 = _render_panel(
-            "3. FLOWER & STAMEN (RAKE L+UP)",
-            roi_flower,
-            roi_flower + Vector((0.0, -0.025, 0.115)),
+            "3. MAIN MOTIF (RAKE L+UP)",
+            roi_motif,
+            roi_motif + Vector((0.0, -0.025, 0.115)),
             lens_mm=65.0,
             light_fn=lambda: _set_lighting_rake(az_deg=145.0, el_deg=16.0, energy=4.2),
             tmp_dir=tmp_dir,
             idx=3,
         )
         p4 = _render_panel(
-            "4. BUD & ARCH STEM (RAKE L+UP)",
-            roi_bud,
-            roi_bud + Vector((0.0, -0.025, 0.110)),
+            "4. FINE DETAIL (RAKE L+UP)",
+            roi_detail,
+            roi_detail + Vector((0.0, -0.025, 0.110)),
             lens_mm=65.0,
             light_fn=lambda: _set_lighting_rake(az_deg=145.0, el_deg=16.0, energy=4.2),
             tmp_dir=tmp_dir,

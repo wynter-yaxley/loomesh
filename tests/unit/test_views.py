@@ -41,3 +41,14 @@ def test_render_focus_descends_from_top_of_scan():
     points, _ = relief_points(feature, np.ones_like(feature, dtype=bool), bounds, 0.75)
     assert len(points) == 60
     np.testing.assert_array_equal(points[[0, -1]], [[-5, 23.25, 0.75], [4.5, 22.25, 0.75]])
+
+
+def test_preview_follows_motifs_when_flipped():
+    from loomesh.core.imaging.features import detail_boxes
+
+    image = np.zeros((256, 256), np.float32)
+    image[38:70, 48:80] = 1
+    image[178:210, 160:192] = 0.6
+    for response, centers in [(image, [(64, 54), (176, 194)]), (image[::-1], [(64, 201), (176, 61)])]:
+        for (x0, y0, x1, y1), (x, y) in zip(detail_boxes(response, 2), centers, strict=True):
+            assert x0 <= x < x1 and y0 <= y < y1

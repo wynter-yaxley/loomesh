@@ -76,7 +76,7 @@ def _fit_cloth(scan, normal_hf, config):
     motif = embroidery
     if count > 1:
         motif = labels == (1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])))
-    regions = {"emb35": embroidery, "emb55": dense, "flower": motif}
+    regions = {"emb35": embroidery, "emb55": dense, "motif": motif}
     sweep = []
     selected = None
     started = time.perf_counter()
@@ -235,8 +235,8 @@ def _height_stats(scan, fit, height_flat):
             "emb_gt_035_p5_10_50_90_95_99_mm": [round(float(x), 4) for x in ep],
             "emb_gt_055_mean_mm": round(float(ef55.mean()), 4),
             "emb_gt_055_p5_10_50_90_95_99_mm": [round(float(x), 4) for x in ep55],
-            "main_flower_mean_mm": round(float(fl.mean()), 4),
-            "main_flower_p5_10_50_90_95_99_mm": [round(float(x), 4) for x in flp],
+            "main_motif_mean_mm": round(float(fl.mean()), 4),
+            "main_motif_p5_10_50_90_95_99_mm": [round(float(x), 4) for x in flp],
         },
     }
 
@@ -309,8 +309,8 @@ def _draw_profiles(fig, axes, scan, fit, flat, row, col):
     subgrid = area.get_subplotspec().subgridspec(2, 1, hspace=0.40)
     spacing = float(scan.frame["mm_per_px"])
     labels = (
-        f"4a. Horizontal Profile across Main Flower (row y={row})",
-        f"4b. Vertical Profile across Main Flower & Stem (col x={col})",
+        f"4a. Horizontal Profile across Main Motif (row y={row})",
+        f"4b. Vertical Profile across Main Motif (col x={col})",
     )
     for i, line in enumerate([(row, slice(None)), (slice(None), col)]):
         ax = fig.add_subplot(subgrid[i])

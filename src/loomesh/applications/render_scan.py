@@ -275,7 +275,7 @@ def find_view_targets(
     bounds: dict[str, float],
     maps_path: Path | None,
 ) -> dict[str, tuple[Any, float]]:
-    """Return XY-aligned targets for overview, flower center, and secondary stem/leaf cluster."""
+    """Return XY-aligned targets for overview, motif center, and secondary detail cluster."""
     mesh = obj.data
     n_verts = len(mesh.vertices)
     stride = max(1, n_verts // 200_000)
@@ -303,22 +303,22 @@ def find_view_targets(
             used_source = f"ply_maps(thr={threshold:.3f}, n={len(col_pts)})"
 
     if col_pts is None:
-        flower_pt = cloth_center.copy()
+        motif_pt = cloth_center.copy()
         sec_pt = Vector((cloth_center.x + 0.12 * u_span, cloth_center.y + 0.22 * v_span, z_med))
     else:
         primary, secondary = detail_centers(col_pts, max(u_span, v_span), z_med)
-        flower_pt, sec_pt = Vector(primary), Vector(secondary)
+        motif_pt, sec_pt = Vector(primary), Vector(secondary)
 
     print(
         f"[targets] source={used_source} | cloth_span=({u_span:.1f}x{v_span:.1f}mm) "
-        f"| flower=({flower_pt.x:.1f},{flower_pt.y:.1f},{flower_pt.z:.1f}) "
+        f"| motif=({motif_pt.x:.1f},{motif_pt.y:.1f},{motif_pt.z:.1f}) "
         f"| secondary=({sec_pt.x:.1f},{sec_pt.y:.1f},{sec_pt.z:.1f})"
     )
     diag = float(np.hypot(u_span, v_span))
     return {
         "cloth": (cloth_center, max(u_span, v_span)),
         "cloth_dims": (Vector((u_span, v_span, z_med)), diag),
-        "flower": (flower_pt, max(0.24 * max(u_span, v_span), 46.0)),
+        "motif": (motif_pt, max(0.24 * max(u_span, v_span), 46.0)),
         "secondary": (sec_pt, max(0.24 * max(u_span, v_span), 46.0)),
     }
 
@@ -495,7 +495,7 @@ def _camera_shots(targets, aspect):
     cloth_c, cloth_span = targets["cloth"]
     dims, _ = targets["cloth_dims"]
     u_span, v_span = dims.x, dims.y
-    flower_c, flower_w = targets["flower"]
+    motif_c, motif_w = targets["motif"]
     sec_c, sec_w = targets["secondary"]
 
     ortho_scale = max(u_span, v_span * aspect) * 1.12
@@ -508,9 +508,9 @@ def _camera_shots(targets, aspect):
         "Cam2_Oblique45", cloth_c + Vector((0.18 * d2, -0.70 * d2, 0.70 * d2)), cloth_c, lens=45.0
     )
 
-    d3 = flower_w * 1.90
+    d3 = motif_w * 1.90
     cam3 = make_camera(
-        "Cam3_FlowerClose", flower_c + Vector((-0.26 * d3, -0.66 * d3, 0.64 * d3)), flower_c, lens=55.0
+        "Cam3_MotifClose", motif_c + Vector((-0.26 * d3, -0.66 * d3, 0.64 * d3)), motif_c, lens=55.0
     )
 
     d4 = sec_w * 1.90
@@ -520,13 +520,13 @@ def _camera_shots(targets, aspect):
 
     # Raking light presets: azimuth, elevation, sun energy and fill factor.
     folds = partial(set_lighting_raking, cloth_c, cloth_span, 18.0, 20.0, 3.2, 5.5)
-    center = partial(set_lighting_raking, flower_c, flower_w, 12.0, 16.0, 4.2, 6.5)
+    center = partial(set_lighting_raking, motif_c, motif_w, 12.0, 16.0, 4.2, 6.5)
     detail = partial(set_lighting_raking, sec_c, sec_w, 155.0, 17.0, 4.2, 6.5)
     return [
         ("1. TOP ORTHO (SOFT)", cam1, partial(set_lighting_soft, cloth_c, cloth_span)),
         ("2. 45 DEG OBLIQUE (FOLDS)", cam2, folds),
-        ("3. FLOWER CENTER (RAKE LIGHT)", cam3, center),
-        ("4. STEM/LEAF DETAIL (RAKE)", cam4, detail),
+        ("3. MOTIF CENTER (RAKE LIGHT)", cam3, center),
+        ("4. FINE DETAIL (RAKE)", cam4, detail),
     ]
 
 

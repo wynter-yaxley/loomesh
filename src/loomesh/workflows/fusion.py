@@ -23,19 +23,19 @@ class Operation(NamedTuple):
 
 # Stage IDs remain stable in caches, standalone commands and historical evidence.
 OPERATIONS = {
-    "1": Operation("prepare_photo", "step1_decode_dng.py", 2, source="dng", ply=""),
+    "1": Operation("prepare_photo", "step1_decode_dng.py", 3, source="dng", ply=""),
     "2": Operation("prepare_scan", "step2_ply_features.py", 2, source="ply"),
-    "3a": Operation("estimate_global_alignment", "step3_align_and_map.py", 4, ply=""),
-    "3b": Operation("refine_and_colorize", "step3_finalize_and_map.py", 3),
-    "4": Operation("render_scan_preview", "step4_render_3d.py", 2, blender=True, ply="colored_ply"),
-    "5a": Operation("bake_surface_assets", "step5_build_glb_assets.py", 3),
-    "6a": Operation("flatten_surface", "step6_flatten_cloth.py", 3),
+    "3a": Operation("estimate_global_alignment", "step3_align_and_map.py", 5, ply=""),
+    "3b": Operation("refine_and_colorize", "step3_finalize_and_map.py", 4),
+    "4": Operation("render_scan_preview", "step4_render_3d.py", 3, blender=True, ply="colored_ply"),
+    "5a": Operation("bake_surface_assets", "step5_build_glb_assets.py", 4),
+    "6a": Operation("flatten_surface", "step6_flatten_cloth.py", 4),
     "display": Operation("prepare_display_textures", "step_display.py"),
     "5b": Operation(
-        "export_blender_assets", "step5_pack_and_verify_glb.py", 3, blender=True, export=True
+        "export_blender_assets", "step5_pack_and_verify_glb.py", 4, blender=True, export=True
     ),
     "6b": Operation(
-        "export_flat_blender_assets", "step6_pack_and_verify_flat_glb.py", 3, blender=True, export=True
+        "export_flat_blender_assets", "step6_pack_and_verify_flat_glb.py", 4, blender=True, export=True
     ),
     "5c": Operation("export_web_glb", "step_portable.py", export=True),
     "6c": Operation("export_flat_web_glb", "step_portable.py", export=True),

@@ -70,7 +70,7 @@ def _simulate(stage, cmd, work):
         np.savez(cache / "flatten_surface.npz", f_full=grid)
         stats = {
             "cloth_stats": {"raw_std_mm": 2, "flat_std_mm": 0.1, "flat_p99_p1_mm": 0.2},
-            "embroidery_stats": {"main_flower_mean_mm": 1},
+            "embroidery_stats": {"main_motif_mean_mm": 1},
         }
         work.assets_meta_flat.write_text(json.dumps(stats))
 
@@ -82,7 +82,9 @@ def _fake_run(folder, capture):
         path.write_text(capture["inputs"][k])
     report = pipeline.run(task)
     capture["inputs"] = report["inputs"]
-    (folder / "baseline.json").write_bytes(task.paths.assets_meta_flat.read_bytes())
+    (folder / "baseline.json").write_bytes(
+        task.paths.assets_meta_flat.read_bytes().replace(b"main_motif", b"main_flower")
+    )
     metrics = "raw_std_mm flat_std_mm flat_p99_p1_mm motif_mm landmark_p95_mm stitch_max_mm invalid_fraction annotation_mm"
     capture.update(
         folder=folder,

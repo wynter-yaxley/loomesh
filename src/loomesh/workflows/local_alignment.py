@@ -138,7 +138,7 @@ def refine_and_colorize(paths: ArtifactPaths, config: PipelineConfig, *, from_co
             scan, photo, H, coarse.get("gap", gap), config.rbf_smoothing, config.rbf_max_mm / spacing
         )
         print("[Alignment]", alignment.metrics, flush=True)
-        render_alignment_preview(paths, scan, bgr, response, H, alignment, spacing)
+        render_alignment_preview(paths, scan, bgr, H, alignment, spacing)
         vertex_valid = _write_colors(
             paths, frame, np.ascontiguousarray(bgr[..., ::-1]), response, alignment, H
         )

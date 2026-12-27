@@ -98,41 +98,6 @@ def build_surface_mesh(
     )
 
 
-def preview_regions(
-    dng_feat: np.ndarray, scan_to_image: np.ndarray, valid: np.ndarray
-) -> tuple[PixelBox, PixelBox]:
-    """Map the two established preview crops from the optical motif to the scan."""
-    height, width = valid.shape
-    ys_d, xs_d = np.where(dng_feat > 0.25)
-    if xs_d.size < 200:
-        ys_d, xs_d = np.where(dng_feat > 0.10)
-    dx0, dx1 = float(np.percentile(xs_d, 0.5)), float(np.percentile(xs_d, 99.5))
-    dy0, dy1 = float(np.percentile(ys_d, 0.5)), float(np.percentile(ys_d, 99.5))
-    H_inv = np.linalg.inv(scan_to_image)
-
-    def dng_rel_to_ply(rx: float, ry: float) -> tuple[float, float]:
-        xd = dx0 + rx * (dx1 - dx0)
-        yd = dy0 + ry * (dy1 - dy0)
-        p = H_inv @ np.array([xd, yd, 1.0], dtype=np.float64)
-        return float(p[0] / p[2]), float(p[1] / p[2])
-
-    corners_p = np.array(
-        [dng_rel_to_ply(0, 0), dng_rel_to_ply(1, 0), dng_rel_to_ply(1, 1), dng_rel_to_ply(0, 1)]
-    )
-    span_p = float(
-        max(corners_p[:, 0].max() - corners_p[:, 0].min(), corners_p[:, 1].max() - corners_p[:, 1].min())
-    )
-    half_roi = int(np.clip(round(0.28 * span_p), 180, 300))
-
-    def roi_box_at(rx: float, ry: float) -> tuple[int, int, int, int]:
-        cx_p, cy_p = dng_rel_to_ply(rx, ry)
-        x0 = int(np.clip(round(cx_p) - half_roi, 0, max(0, width - 2 * half_roi)))
-        y0 = int(np.clip(round(cy_p) - half_roi, 0, max(0, height - 2 * half_roi)))
-        return x0, y0, min(width, x0 + 2 * half_roi), min(height, y0 + 2 * half_roi)
-
-    return roi_box_at(0.52, 0.44), roi_box_at(0.22, 0.85)
-
-
 def preview_center(mesh: SurfaceMesh, frame: dict, valid: np.ndarray, box: PixelBox) -> list[float]:
     """World-space target for the Blender preview camera."""
     x0, y0, x1, y1 = box

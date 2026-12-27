@@ -61,9 +61,9 @@ def detail_centers(col_pts: np.ndarray, span: float, z_med: float) -> tuple[np.n
     fx_raw = 0.5 * (xe[bi] + xe[bi + 1])
     fy_raw = 0.5 * (ye[bj] + ye[bj + 1])
     refine_r = max(0.11 * span, 14.0)
-    flower_pt = refine_centroid(col_pts, fx_raw, fy_raw, refine_r, z_med)
+    motif_pt = refine_centroid(col_pts, fx_raw, fy_raw, refine_r, z_med)
 
-    # Secondary target: well-separated cluster favoring upper stem+bud or right leaf
+    # Secondary target: well-separated cluster
     min_sep = max(0.20 * span, 30.0)
     centers = np.stack(
         [
@@ -72,7 +72,7 @@ def detail_centers(col_pts: np.ndarray, span: float, z_med: float) -> tuple[np.n
         ],
         axis=-1,
     )
-    dists = np.hypot(centers[:, :, 0] - float(flower_pt[0]), centers[:, :, 1] - float(flower_pt[1]))
+    dists = np.hypot(centers[:, :, 0] - float(motif_pt[0]), centers[:, :, 1] - float(motif_pt[1]))
     nz = hist[hist > 0]
     cand_mask = (hist >= max(2.0, float(np.percentile(nz, 40)))) & (dists >= min_sep)
     if np.any(cand_mask):
@@ -85,4 +85,4 @@ def detail_centers(col_pts: np.ndarray, span: float, z_med: float) -> tuple[np.n
         sec_pt = refine_centroid(col_pts, sx_raw, sy_raw, max(0.08 * span, 10.0), z_med)
     else:
         sec_pt = col_pts[int(np.argmax(col_pts[:, 1]))]
-    return flower_pt, sec_pt
+    return motif_pt, sec_pt

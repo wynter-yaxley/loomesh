@@ -146,13 +146,13 @@ def _panel_response(lab):
         "de_seed_thresh": round(thr_seed, 2),
         "de_ramp_lo_hi": [round(de_lo, 2), round(de_hi, 2)],
         "color_components_kept": kept_cc,
-        "stem_components_kept": 0,
+        "detail_components_kept": 0,
         "color_bbox_xyxy": [x_min, y_min, x_max, y_max],
         "feat_nonzero_frac_gt_01": round(float((feat > 0.1).mean()), 4),
         "feat_strong_frac_gt_05": round(float((feat > 0.5).mean()), 4),
         "outer_corner_max": _corner_peak(feat),
         "bottom_right_text_zone_max": 0.0,
-        "stem_only_frac": 0.0,
+        "detail_only_frac": 0.0,
     }
     return feat, info
 
@@ -167,7 +167,7 @@ def _color_components(chroma):
         color_seed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     )
 
-    # Keep only significant chromatic components (flowers, buds, leaves)
+    # Keep only significant chromatic components
     labels, stats = _components(color_seed)
     x, y = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP]
     right = x + stats[:, cv2.CC_STAT_WIDTH]
@@ -180,7 +180,7 @@ def _color_components(chroma):
 
 
 def _motif_roi(main_color):
-    """Asymmetric margins exclude frame text without cutting off curved dark stems."""
+    """Asymmetric margins exclude frame text without cutting off dark contours."""
     h, w = main_color.shape
     ys, xs = np.where(main_color > 0)
     if len(xs) == 0:
@@ -200,9 +200,9 @@ def _motif_roi(main_color):
     return box_guard, [x_min, y_min, x_max, y_max]
 
 
-def _dark_stems(L, roi_mask, main_color):
+def _dark_details(L, roi_mask, main_color):
     h, w = L.shape
-    # 3. Local background luminance to detect dark fine stems & silvery sage leaves cleanly
+    # 3. Local background luminance to detect low-chroma details cleanly
     # Downsample 4x for fast large-scale local white estimation via morphological closing
     sh, sw = h // 4, w // 4
     L_small = cv2.resize(L, (sw, sh), interpolation=cv2.INTER_AREA)
@@ -213,17 +213,17 @@ def _dark_stems(L, roi_mask, main_color):
     L_bg = cv2.resize(L_bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
     dark_delta = np.maximum(0.0, L_bg - L)
 
-    # 4. Dark stem & low-chroma sage leaf mask strictly inside ROI
-    # Bare fabric & hoop shadow: dd p90 <= 3.1, L p10 >= 88.8; stems/leaves sit well beyond that
-    stem_raw = ((dark_delta > 8.5) & (L < 83.0) & (roi_mask > 0)).astype(np.uint8)
+    # 4. Dark detail mask strictly inside ROI
+    # Bare fabric & hoop shadow: dd p90 <= 3.1, L p10 >= 88.8; dark details sit well beyond that
+    detail_raw = ((dark_delta > 8.5) & (L < 83.0) & (roi_mask > 0)).astype(np.uint8)
     # Remove tiny lint/noise specks
-    stem_raw = cv2.morphologyEx(
-        stem_raw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    detail_raw = cv2.morphologyEx(
+        detail_raw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     )
 
     # Keep dark components that are either substantial (>=140 px) OR touch/lie near the chromatic mask
     near_color = cv2.dilate(main_color, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41)))
-    s_labels, s_stats = _components(stem_raw)
+    s_labels, s_stats = _components(detail_raw)
     areas = s_stats[:, cv2.CC_STAT_AREA]
     touches = np.zeros(len(s_stats), dtype=bool)
     touches[s_labels[near_color > 0]] = True
@@ -254,15 +254,15 @@ def extract_embroidery_response(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
     chroma = np.sqrt(a * a + b * b)
     main_color, kept_cc = _color_components(chroma)
     roi_mask, bbox = _motif_roi(main_color)
-    dark_delta, stem_keep, kept_stems = _dark_stems(L, roi_mask, main_color)
-    combined_bin = cv2.bitwise_or(main_color, stem_keep)
+    dark_delta, detail_keep, kept_details = _dark_details(L, roi_mask, main_color)
+    combined_bin = cv2.bitwise_or(main_color, detail_keep)
     valid_zone = _connected_zone(combined_bin)
 
     # 5. Build clean soft float32 [0,1] response
     # Chroma ramp: [4.8 -> 0.0, 20.8 -> 1.0] (bare fabric noise < 4.7; preserves pale cyan & sage)
     chroma_resp = np.clip((chroma - 4.8) / 16.0, 0.0, 1.0)
-    # Dark/contrast ramp: [6.0 -> 0.0, 28.0 -> 1.0] (captures fine black-green stems & silvery leaves)
-    stem_resp = np.clip((dark_delta - 6.0) / 22.0, 0.0, 1.0)
+    # Dark/contrast ramp: [6.0 -> 0.0, 28.0 -> 1.0] (captures fine low-chroma details)
+    detail_resp = np.clip((dark_delta - 6.0) / 22.0, 0.0, 1.0)
     # Weight strictly to valid embroidery zone + soft edge dilation around kept structures
     soft_support = cv2.GaussianBlur(
         cv2.dilate(
@@ -273,20 +273,37 @@ def extract_embroidery_response(srgb_u8: np.ndarray) -> tuple[np.ndarray, dict]:
         (0, 0),
         2.0,
     )
-    feat = np.maximum(chroma_resp, stem_resp) * soft_support
+    feat = np.maximum(chroma_resp, detail_resp) * soft_support
     feat = cv2.GaussianBlur(feat.astype(np.float32), (0, 0), 0.7)
     feat = np.clip(feat, 0.0, 1.0).astype(np.float32)
     text_zone_max = float(feat[int(h * 0.54) :, int(w * 0.70) :].max())
     info = {
         "color_components_kept": kept_cc,
-        "stem_components_kept": kept_stems,
+        "detail_components_kept": kept_details,
         "color_bbox_xyxy": bbox,
         "feat_nonzero_frac_gt_01": round(float((feat > 0.1).mean()), 4),
         "feat_strong_frac_gt_05": round(float((feat > 0.5).mean()), 4),
         "outer_corner_max": _corner_peak(feat),
         "bottom_right_text_zone_max": round(text_zone_max, 5),
-        "stem_only_frac": round(
-            float(((stem_keep > 0) & (main_color == 0) & (valid_zone > 0)).mean()), 5
+        "detail_only_frac": round(
+            float(((detail_keep > 0) & (main_color == 0) & (valid_zone > 0)).mean()), 5
         ),
     }
     return feat, info
+
+
+def detail_boxes(response: np.ndarray, count: int) -> list[tuple[int, int, int, int]]:
+    """Rank local feature density on a small grid and suppress nearby repeats."""
+    h, w = response.shape
+    rows, cols = min(64, h), min(64, w)
+    density = cv2.resize(response, (cols, rows), interpolation=cv2.INTER_AREA)
+    density = cv2.GaussianBlur(density, (5, 5), 1)
+    width, height = max(1, w // 3), max(1, h // 3)
+    boxes = []
+    for _ in range(count):
+        y, x = np.unravel_index(np.argmax(density), density.shape)
+        left = int(np.clip(round((x + 0.5) * w / cols - width / 2), 0, w - width))
+        top = int(np.clip(round((y + 0.5) * h / rows - height / 2), 0, h - height))
+        boxes.append((left, top, left + width, top + height))
+        cv2.circle(density, (int(x), int(y)), min(rows, cols) // 4, -1, -1)
+    return boxes

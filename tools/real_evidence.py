@@ -132,10 +132,11 @@ def compare_baseline(folder: Path, reference: Path) -> dict:
     after = _load(folder / "qa/assets_meta_flat.json")
     metrics = ["raw_std_mm", "flat_std_mm", "flat_p99_p1_mm"]
     delta = {k: after["cloth_stats"][k] - before["cloth_stats"][k] for k in metrics}
-    delta["motif_mm"] = (
-        after["embroidery_stats"]["main_flower_mean_mm"]
-        - before["embroidery_stats"]["main_flower_mean_mm"]
+    old = before["embroidery_stats"]
+    reference_mean = (
+        old["main_motif_mean_mm"] if "main_motif_mean_mm" in old else old["main_flower_mean_mm"]
     )
+    delta["motif_mm"] = after["embroidery_stats"]["main_motif_mean_mm"] - reference_mean
     if not np.isfinite(list(delta.values())).all():
         raise ValueError("non-finite baseline comparison")
     return delta

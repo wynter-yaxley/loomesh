@@ -47,8 +47,8 @@ def make_assets(folder):
         settings = {
             "mesh_tris": len(data["faces"]),
             "bbox_size_m": np.ptp(data["vertices"], axis=0).tolist(),
-            "roi_flower_m": [-0.03, 0, 0],
-            "roi_bud_stem_m": [0.03, 0, 0],
+            "roi_motif_m": [-0.03, 0, 0],
+            "roi_detail_m": [0.03, 0, 0],
         }
         meta.write_text(json.dumps(settings), encoding="utf8")
     return ap
