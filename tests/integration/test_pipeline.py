@@ -154,9 +154,14 @@ def test_blender_failure_propagates(inputs, monkeypatch, fake):
             real(stage, cmd, work)
 
     monkeypatch.setattr(runner, "execute", broken)
+    real_run = subprocess.run
     for code in [1, 0]:
         monkeypatch.setattr(
-            subprocess, "run", lambda cmd, code=code, **kwargs: SimpleNamespace(returncode=code)
+            subprocess,
+            "run",
+            lambda cmd, code=code, **kwargs: SimpleNamespace(returncode=code)
+            if "--background" in cmd
+            else real_run(cmd, **kwargs),
         )
         with pytest.raises(RuntimeError, match="exit code" if code else "missing"):
             run(plan(**inputs, targets=["assets"], blender=sys.executable, force=True))
@@ -315,6 +320,10 @@ def test_export_options_and_failure(inputs, fake):
 def test_source_invalidation(inputs, fake, monkeypatch, tmp_path):
     package = tmp_path / "loomesh"
     shutil.copytree(runner.PACKAGE_DIR, package, ignore=shutil.ignore_patterns("__pycache__"))
+    # The executor is simulated with this source tree, including its installation probe.
+    monkeypatch.setattr(
+        subprocess, "check_output", lambda cmd: json.dumps([sys.version, str(package), {}])
+    )
     monkeypatch.setattr(runner, "PACKAGE_DIR", package)
     # Exercise both package-relative and absolute imports without editing product code.
     scan = package / "core/scan.py"
@@ -396,6 +405,8 @@ def test_selected_interpreter_identity(inputs, fake, monkeypatch):
     monkeypatch.setattr(subprocess, "check_output", probe)
     result = run(plan(**inputs, python="alternate"))
     assert calls == [["alternate", "-I"]]
+    with pytest.raises(ValueError, match="different LooMesh"):
+        run(plan(**inputs))
     with pytest.raises(ValueError, match="different LooMesh"):
         run(plan(**inputs, python="wrong"))
     assert result["stages"]["1"]["parameters"]["backend"]["pillow"] == "other"

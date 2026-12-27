@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -30,8 +29,7 @@ from loomesh.workflows.sources import source_digests
 
 
 def _python(executable):
-    # An alternate environment must resolve its own installed wheel and dependencies.
-    return [executable] if executable == sys.executable else [executable, "-I"]
+    return [executable, "-I"]
 
 
 def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
@@ -113,8 +111,6 @@ def _package_files(package):
 
 
 def _backend(blender, task):
-    from importlib.metadata import version
-
     if blender:
         exe = shutil.which(task.blender)
         if not exe:
@@ -123,21 +119,17 @@ def _backend(blender, task):
         return {"blender": key_for([exe, stat.st_size, stat.st_mtime_ns])}
 
     libraries = ("numpy", "scipy", "opencv-python", "rawpy", "matplotlib", "pillow")
-    if task.python == sys.executable:
-        runtime = sys.version
-        packages = {lib: version(lib) for lib in libraries}
-    else:
-        probe = (
-            "import sys,json\nfrom importlib.metadata import version\n"
-            "from loomesh.workflows.paths import PACKAGE_DIR\n"
-            "print(json.dumps([sys.version, str(PACKAGE_DIR), {k:version(k) for k in sys.argv[1:]}]))"
-        )
-        runtime, package, packages = json.loads(
-            subprocess.check_output([*_python(task.python), "-c", probe, *libraries])
-        )
-        if Path(package) != PACKAGE_DIR and _package_files(Path(package)) != _package_files(PACKAGE_DIR):
-            raise ValueError("selected Python has different LooMesh sources")
-    return {"python": key_for([task.python, runtime]), **packages}
+    probe = (
+        "import sys,json\nfrom importlib.metadata import version\n"
+        "from loomesh.workflows.paths import PACKAGE_DIR\n"
+        "print(json.dumps([sys.version, str(PACKAGE_DIR), {k:version(k) for k in sys.argv[1:]}]))"
+    )
+    runtime, package, packages = json.loads(
+        subprocess.check_output([*_python(task.python), "-c", probe, *libraries])
+    )
+    if Path(package) != PACKAGE_DIR and _package_files(Path(package)) != _package_files(PACKAGE_DIR):
+        raise ValueError("selected Python has different LooMesh sources")
+    return {"python": key_for([task.python, "-I", runtime]), **packages}
 
 
 def run_plan(task: Plan) -> dict[str, Any]:

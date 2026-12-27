@@ -103,6 +103,8 @@ def test_sdist_to_wheel(installs):
         args = ["--python", str(interpreter)] if cli != installs[0][0] else []
         folder = wheel.parent / "synthetic run"
         make_pair(folder)
+        # A module left in the artifact directory must never shadow the installed stage.
+        (folder / "loomesh.py").write_text("raise RuntimeError('shadowed wheel')")
         subprocess.run(
             [installs[0][0], *args, "--artifact-dir", folder, "--flatten-ply"],
             cwd=folder,
