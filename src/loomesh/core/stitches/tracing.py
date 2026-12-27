@@ -194,7 +194,8 @@ def _open_sites(footprint, group, budget, rng):
     size = min(budget, np.count_nonzero(scores))
     if not size:
         return np.empty((0, 2), "f4")
-    pick = rng.choice(len(y), size, replace=False, p=np.float64(scores) / scores.sum(dtype=float))
+    weights = scores.astype(np.float64)
+    pick = rng.choice(len(y), size, replace=False, p=weights / weights.sum())
     return (np.column_stack((x[pick], y[pick])) + delta[choose[pick]] / 3).astype("f4")
 
 
