@@ -120,7 +120,7 @@ def test_required_m4_suites(tmp_path):
     ]
     for group, identifiers in (
         ("bench", {"PERF-02", "PERF-03", "BENCH-06"}),
-        ("blender", {"GLB-01", "GLB-02", "WEB-01", "PLY-RENDER-01"}),
+        ("blender", {"GLB-01", "GLB-02", "WEB-01", "PLY-RENDER-01", "STITCH-06"}),
     ):
         cases = required_cases(group)
         assert set(dict(cases)) == identifiers
@@ -155,7 +155,7 @@ def test_m5_and_benchmarks_require_all_evidence(tmp_path):
             ("PBR-01", "PBR-02", "WEB-01", "BENCH-01", "BENCH-02", "BENCH-03", "BENCH-04", "BENCH-05"),
         ),
         ("bench", ("BENCH-06",)),
-        ("blender", ("WEB-01",)),
+        ("blender", ("WEB-01", "STITCH-06")),
     ]:
         cases = required_cases(group)
         for missing in ids:
