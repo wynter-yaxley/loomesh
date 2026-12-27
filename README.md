@@ -73,6 +73,8 @@ artifact/
 
 ## Pipeline Stages
 
+[Architecture and module map](docs/architecture.md) · [Validation](docs/testing.md)
+
 | Step | Script | Description |
 | :--- | :--- | :--- |
 | 1 | `step1_decode_dng.py` | Decode DNG to flat-field sRGB and extract embroidery feature map |

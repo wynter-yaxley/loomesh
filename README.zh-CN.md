@@ -73,6 +73,8 @@ artifact/
 
 ## 流水线阶段说明
 
+[架构图与模块命名](docs/architecture.md) · [测试与验收](docs/testing.md)
+
 | 阶段 | 脚本 | 功能说明 |
 | :--- | :--- | :--- |
 | 1 | `step1_decode_dng.py` | DNG 科学显影（平坦场去暗角、sRGB 还原）与刺绣前景特征提取 |

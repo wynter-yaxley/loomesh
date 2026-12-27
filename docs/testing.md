@@ -1,6 +1,6 @@
 # 测试和科研验收
 
-[用例目录](test-catalog.json) 共 61 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 58 项，核心矩阵 53 项，资源 3 项，Blender 2 项。WEB-01 还须通过 Blender 作业中的浏览器对照。另有 2 项受控验收与 1 项后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
+[用例目录](test-catalog.json) 共 64 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 61 项，核心矩阵 55 项，资源 3 项，Blender 3 项。WEB-01 还须通过 Blender 作业中的浏览器对照。另有 2 项受控验收与 1 项后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
 
 在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
 
@@ -8,15 +8,18 @@
 python -m pip install -e ".[dev]"
 python -m ruff check src tests tools
 python -m ruff format --check src tests tools
+python -m tools.architecture
 python tools/debt.py --base HEAD
 npx --yes pyright@1.1.408
 python -m pytest -q --junitxml=reports/tests.xml --cov --cov-branch --cov-report=term --cov-report=json:reports/coverage.json
 python tools/quality.py report local local
 ```
 
-拆分或缩小超限项后用 `python tools/debt.py --write` 收紧，再对照改动前的可信提交执行 `--base`。新增超限不会自动入账。基线见 `tools/debt.json`。C901 由此命令独立执行。SLOC 逐行统计含代码标记的行，不含文档字符串、纯注释和空行。控制嵌套按 AST 计，含 elif 对应的嵌套 if。类型范围包括所有共享核心模块，依赖 Blender 的脚本继续接受 Ruff、层级与规模检查。GPU 枚举时两个渲染适配器必须分别尝试每个后端，因此仅在对应异常分支说明 PERF203 例外。
+拆分或缩小超限项后用 `python tools/debt.py --write` 收紧，再对照改动前的可信提交执行 `--base`。新增超限不会自动入账。基线见 `tools/debt.json`。C901 由此命令独立执行。SLOC 逐行统计含代码标记的行，不含文档字符串、纯注释和空行。控制嵌套按 AST 计，含 elif 对应的嵌套 if。类型范围包括所有共享核心模块，依赖 Blender 的脚本继续接受 Ruff、层级与规模检查。两种渲染路径复用同一 Cycles 设备选择函数。
 
-共享核心的新增可执行行覆盖率要求至少 90%，新核心模块的分支覆盖率至少 85%。具体统计方法见[覆盖率检查](../tools/coverage_gate.py)。CI 在两个独立环境中分别安装直接构建的 wheel 和经 sdist 重建的 wheel。两条路径始终安装运行依赖、执行 pip check，并在源码树外读取合成 DNG 和 PLY，运行到展平科研 PLY 后对照坐标和颜色。
+[命名与分层门禁](../tools/architecture.py)检查版本控制清单和未忽略的新文件。ARCH-01 至 ARCH-04 覆盖递归静默导入、包内绝对和相对依赖、反向引用、循环、文件命名和间接源码变动。运行时的动态后端不通过静态导入推断，由真实环境回验。
+
+共享核心的新增可执行行覆盖率要求至少 90%，新核心模块的分支覆盖率至少 85%。应用层的 Blender 打包模块由真实 Blender 进程分别执行原形与展平路径，再合并度量，按同一门槛核对整个模块。PLY-RENDER-01 另验彩色网格四视角预览。具体统计方法见[覆盖率检查](../tools/coverage_gate.py)。CI 在两个独立环境中分别安装直接构建的 wheel 和经 sdist 重建的 wheel。两条路径始终安装运行依赖、执行 pip check，并在源码树外读取合成 DNG 和 PLY，运行到展平科研 PLY 后对照坐标和颜色。
 
 **依赖审计。** [审计脚本](../tools/audit.py) 对 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) 保留限时告警。仅在它是唯一发现、扫描器未报告可用修复且 LooMesh 与已安装的 Matplotlib 源码均未发现 ImageMath 引用时放行。该判定于 UTC 2027-01-15 失效。依赖本身仍受影响。
 
@@ -26,7 +29,7 @@ python tools/quality.py report local local
 
 ### 3.1　一套入口，按成本分层
 
-目标是开发者本地执行的同一组 Python 命令进入 GitHub Actions。运行时依赖、测试工具、构建工具、外部验证器分组。首批用 pytest、NumPy 测试函数、pytest-cov、Ruff 和 build。类型检查从新公共接口开始，选一种工具。仅在确有组合爆炸时为 PLY 和坐标性质测试增加 Hypothesis。大型性能框架可等历史曲线有价值后再接入。
+本地与 GitHub Actions 共用 Python 检查命令。Ruff 检查风格和静态错误，Pyright 检查共享代码类型，pytest 与 Hypothesis 执行单元、集成及科学测试。独立测量资源负担，避免覆盖跟踪污染结果。
 
 ```text
 tests/

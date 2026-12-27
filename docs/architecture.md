@@ -1,0 +1,96 @@
+# LooMesh 架构图
+
+一份作品的扫描提供形状，照片提供颜色。两者对齐后，先保留带原始起伏的彩色扫描，再按需展平、制作用于展示的材质和模型。核心计算共用一份实现。
+
+## 按职责找代码
+
+下图箭头表示调用或导入方向。单步脚本在子进程中执行，虚线表示启动进程。
+
+```mermaid
+flowchart TB
+  user["使用者 · Python / 终端"]
+  subgraph A["Applications · 接收请求，接入外部程序"]
+    cli["命令与参数<br/>cli · options"]
+    blender["Blender 打包、回导与渲染<br/>blender · cycles"]
+  end
+  api["公开 API · plan / run"]
+  subgraph W["Workflows · 安排工作，核对结果"]
+    plan["融合计划 · fusion"]
+    run["隔离执行 · runner"]
+    cache["目录、源码摘要与成功快照<br/>paths · sources · manifest"]
+    tasks["全局与局部配准 · 烘焙 · 展平"]
+    run --> plan
+    run --> cache
+  end
+  launch["单步入口 · step*.py"]
+  subgraph C["Core · 对数据做计算"]
+    source["照片显影与扫描投影<br/>imaging · scan"]
+    align["寻找对应位置<br/>registration"]
+    surface["估计底布与校正浮雕<br/>surface"]
+    asset["网格、贴图、GLB 与核验<br/>assets"]
+    base["配置、坐标、滤波与文件格式<br/>contracts · geometry · filters · files · io_ply"]
+  end
+  user --> cli --> api
+  user --> api
+  api --> plan
+  api --> run
+  run -.-> launch
+  launch --> tasks
+  launch --> blender
+  launch --> source
+  tasks --> align
+  tasks --> surface
+  tasks --> asset
+  blender --> asset
+  source --> base
+  surface --> base
+  asset --> base
+```
+
+| 想改什么 | 首先查看 | 保持的边界 |
+|---|---|---|
+| 解码 RAW、线性颜色或照片特征 | [imaging](../src/loomesh/core/imaging/) | 线性数据与展示颜色分开 |
+| 扫描投影、栅格与浮雕 | [scan.py](../src/loomesh/core/scan.py) · [geometry.py](../src/loomesh/core/geometry.py) | 毫米、右手系、像素中心 |
+| 全局搜索、ECC、局部匹配与映射 | [registration](../src/loomesh/core/registration/) | 候选、验收和最终写色分开 |
+| 刺绣遮罩、底布拟合和法向校正 | [surface](../src/loomesh/core/surface/) | 保留原形，展平单独输出 |
+| 网格、UV、法线、展示修正与 GLB | [assets](../src/loomesh/core/assets/) | 展示修正不回写科研主档 |
+| 启用目标、安排步骤与恢复运行 | [fusion.py](../src/loomesh/workflows/fusion.py) · [runner.py](../src/loomesh/workflows/runner.py) | 先检查输入、参数、源码、上游和产物，再决定复用 |
+| 命令、Blender 和设备选择 | [applications](../src/loomesh/applications/) | 仅在 Blender 进程使用 bpy |
+
+## 按数据看执行顺序
+
+下图只表示主要数据流。完整依赖由 [融合计划](../src/loomesh/workflows/fusion.py) 根据目标计算。执行 `loomesh --assets --flatten --dry-run` 可查看本次命令，不会写入作品目录。
+
+```mermaid
+flowchart LR
+  d["DNG 照片"] --> p["1 显影"]
+  s["PLY 扫描"] --> h["2 投影"]
+  p & h --> g["3a 全局定位"]
+  g --> c["3b 局部校正与上色"]
+  c --> m["原形彩色 PLY"]
+  m --> r["4 预览"]
+  m --> b["5a 共用贴图与原形网格"]
+  m --> f["6a 展平"]
+  f --> fm["展平彩色 PLY"]
+  b --> e["5b / 5c 原形资产"]
+  b & f --> ef["6b / 6c 展平资产"]
+  b & f -.-> x["可选展示修正"]
+  x -.-> e & ef
+```
+
+- `--flatten-ply` 只在彩色主档之上增加展平，跳过网格资产、贴图和 Blender。单独使用 `--flatten` 时，5a 仅烘焙所需的共用贴图。
+- 后缀 b 使用 Blender，保存 GLB 与打包的网格场景并回导。后缀 c 使用 Python 直接写 GLB。原形和展平复用各后端的实现。展示修正只处理所选目标的派生贴图。
+- 改动共享函数会沿静态导入和阶段依赖触发重算。旧缓存首次运行可能失效。显式跳步遇到失效时，取消相应跳步后重跑。
+
+## 命名与扩展
+
+模块用问题域名词，函数用动作加对象，参数在有歧义时注明单位。例子有 `registration.mapping`、`flatten_normals` 和 `grid_spacing_mm`。全局候选估计、验证、采样与写色分别命名。控制点和无标记对应属于配准策略，生产与研究属于准入条件。新的数据来源按实际输入设计计划。已烘焙网格和可编辑针脚结构有不同的数据契约。
+
+| 类别 | 命名规则 |
+|---|---|
+| Python 文件与包 | 小写 ASCII、数字和单下划线。模块以字母起始，保留 `__init__.py` 等约定名。新实现归入三层目录 |
+| 根目录旧接口 | `loomesh.plan`、`run`、原模块名与单步命令继续可用。步骤编号只出现在兼容入口、清单和诊断，不新增编号脚本 |
+| 测试与工具 | `tests/<suite>/test_<topic>.py`，保留 conftest 和 Blender 探针。工具按职责命名 |
+| 文档与测试目录 | `docs/<topic-name>.md` 和 `docs/test-catalog.json`。仓库根目录保留双语 README、LICENSE 等标准文件 |
+
+[命名及依赖检查](../tools/architecture.py)随每次 CI 执行。禁止用 utils、misc、new、final、pro、backup 或 tmp 区分实现。增加行为要有独立输入和预期结果。新增参数、缓存语义和兼容性变更参见[工程规范](engineering.md)与[验收规则](testing.md)。
