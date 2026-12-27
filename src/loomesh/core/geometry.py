@@ -43,7 +43,16 @@ def grid_coordinates(
     u: np.ndarray, v: np.ndarray, u_min: float, v_max: float, spacing: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Divide as in ScanFrame.shape so the last pixel center stays in bounds."""
-    return (u - u_min) / spacing, (v_max - v) / spacing
+
+    def pixels(delta):
+        value = delta / spacing
+        nearest = np.rint(value)
+        # Round only floating-point noise at integer centers. Never clip to the grid.
+        return np.where(
+            np.abs(value - nearest) <= (8 * np.finfo(float).eps) * np.abs(nearest), nearest, value
+        )
+
+    return pixels(u - u_min), pixels(v_max - v)
 
 
 def project_grid(vertices: np.ndarray, frame: dict) -> tuple[np.ndarray, np.ndarray]:

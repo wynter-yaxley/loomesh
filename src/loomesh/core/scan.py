@@ -36,10 +36,14 @@ class ScanFrame:
 
     @property
     def shape(self) -> tuple[int, int]:
-        return (
-            int(np.ceil((self.v_max - self.v_min) / self.spacing_mm_per_px)) + 1,
-            int(np.ceil((self.u_max - self.u_min) / self.spacing_mm_per_px)) + 1,
+        col, row = grid_coordinates(
+            np.asarray(self.u_max),
+            np.asarray(self.v_min),
+            self.u_min,
+            self.v_max,
+            self.spacing_mm_per_px,
         )
+        return int(np.ceil(row)) + 1, int(np.ceil(col)) + 1
 
 
 @dataclass(frozen=True)
