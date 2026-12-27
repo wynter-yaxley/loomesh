@@ -6,10 +6,10 @@ import numpy as np
 from scipy.ndimage import binary_closing, binary_erosion
 
 from loomesh.core.filters import masked_gaussian_filter
-from loomesh.core.geometry import pca_frame
+from loomesh.core.geometry import grid_coordinates, pca_frame, project_local, project_normals
 
 SAMPLE_COUNT = 250_000
-CHUNK_SIZE = 2_000_000
+CHUNK_SIZE = 500_000
 
 # Band-pass scales (tuned to suppress ~15-25mm cloth folds & 1px scan speckle while preserving 0.2-3mm embroidery relief)
 SIGMA_HEIGHT_MM = 2.0  # ~13.3 px high-pass cutoff for height relief
@@ -63,17 +63,6 @@ class ReliefFeatures:
     height_hp_5mm: np.ndarray
 
 
-def _project_chunk(vc, origin, basis):
-    dx = vc["x"] - origin[0]
-    dy = vc["y"] - origin[1]
-    dz = vc["z"] - origin[2]
-    return _rotate(dx, dy, dz, basis)
-
-
-def _rotate(x, y, z, basis):
-    return tuple(x * axis[0] + y * axis[1] + z * axis[2] for axis in basis)
-
-
 def estimate_scan_frame(vertices: np.ndarray, spacing_mm_per_px: float) -> ScanFrame:
     """Estimate PCA on a sample, then measure exact bounds across all points."""
     vs = vertices[:: max(1, len(vertices) // SAMPLE_COUNT)]
@@ -82,12 +71,10 @@ def estimate_scan_frame(vertices: np.ndarray, spacing_mm_per_px: float) -> ScanF
 
     origin, basis, eigvals = pca_frame(p_s, n_s)
 
-    basis_f32 = basis.astype(np.float32)
-    origin_f32 = origin.astype(np.float32)
     lower = np.full(3, np.inf)
     upper = np.full(3, -np.inf)
     for start in range(0, len(vertices), CHUNK_SIZE):
-        coords = _project_chunk(vertices[start : start + CHUNK_SIZE], origin_f32, basis_f32)
+        coords = project_local(vertices[start : start + CHUNK_SIZE], origin, basis)
         for i, component in enumerate(coords):
             lower[i] = min(lower[i], float(component.min()))
             upper[i] = max(upper[i], float(component.max()))
@@ -111,17 +98,13 @@ def rasterize_scan(vertices: np.ndarray, frame: ScanFrame) -> ScanGrid:
     n_pix = grid_h * grid_w
     count = np.zeros(n_pix, dtype=np.int32)
     sums = np.zeros((4, n_pix), dtype=np.float64)
-    basis = frame.basis.astype(np.float32)
-    origin = frame.origin.astype(np.float32)
-    inv_res = np.float32(1.0 / frame.spacing_mm_per_px)
     for start in range(0, len(vertices), CHUNK_SIZE):
         chunk = vertices[start : start + CHUNK_SIZE]
-        u, v, w = _project_chunk(chunk, origin, basis)
-        col = np.clip(np.rint((u - np.float32(frame.u_min)) * inv_res).astype(np.int32), 0, grid_w - 1)
-        row = np.clip(np.rint((np.float32(frame.v_max) - v) * inv_res).astype(np.int32), 0, grid_h - 1)
-        idx = row * grid_w + col
+        u, v, w = project_local(chunk, frame.origin, frame.basis)
+        col, row = grid_coordinates(u, v, frame.u_min, frame.v_max, frame.spacing_mm_per_px)
+        idx = np.rint(row).astype(np.intp) * grid_w + np.rint(col).astype(np.intp)
         count += np.bincount(idx, minlength=n_pix).astype(np.int32)
-        normals = _rotate(chunk["nx"], chunk["ny"], chunk["nz"], basis)
+        normals = project_normals(chunk, frame.basis)
         for channel, weights in enumerate((w, *normals)):
             sums[channel] += np.bincount(idx, weights=weights, minlength=n_pix)
 

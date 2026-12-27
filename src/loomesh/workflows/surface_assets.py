@@ -22,14 +22,14 @@ from loomesh.core.assets.normals import (
     normal_statistics,
 )
 from loomesh.core.assets.textures import ALBEDO_SCALE, bake_albedo, bake_roughness
+from loomesh.core.geometry import project_grid, project_normals
 from loomesh.core.imaging.features import detail_boxes
 from loomesh.core.io_ply import vertex_layout
 from loomesh.core.registration.mapping import sample_photo, selected_flow
 from loomesh.core.surface.cloth import EMB_THRESH
-from loomesh.core.surface.flattening import project_vertices
 from loomesh.workflows.paths import ArtifactPaths
 
-CHUNK_SIZE = 2_000_000
+CHUNK_SIZE = 500_000
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,8 @@ def read_scan_normals(path: Path, frame: dict, grid_h: int, grid_w: int) -> Scan
     vertices = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(count,))
     grid = NormalAccumulator((grid_h, grid_w))
     for start in range(0, count, CHUNK_SIZE):
-        grid.add(*project_vertices(vertices[start : start + CHUNK_SIZE], frame, precise=False))
+        chunk = vertices[start : start + CHUNK_SIZE]
+        grid.add(*project_grid(chunk, frame), *project_normals(chunk, frame["basis"]))
     return grid.resolve()
 
 

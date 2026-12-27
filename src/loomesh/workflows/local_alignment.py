@@ -5,6 +5,7 @@ import json
 import numpy as np
 
 from loomesh.core.contracts import PipelineConfig
+from loomesh.core.geometry import project_grid
 from loomesh.core.io_ply import write_colors
 from loomesh.core.registration.local import refine_local_alignment
 from loomesh.core.registration.mapping import map_scan_grid_to_image, sample_image
@@ -21,17 +22,6 @@ from loomesh.workflows.paths import ArtifactPaths
 def _write_colors(paths, frame, dng_rgb, dng_feat, alignment, H_ply_to_dng):
     PLY_IN, PLY_OUT = paths.raw_ply, paths.colored_ply
     flow_dx, flow_dy = alignment.dx, alignment.dy
-    origin = frame["origin"].astype(np.float64)
-    basis = frame["basis"].astype(np.float64)
-    u_min = float(frame["u_min"])
-    v_max = float(frame["v_max"])
-    mm_per_px = float(frame["mm_per_px"])
-    inv_res = 1.0 / mm_per_px
-
-    b00, b01, b02 = float(basis[0, 0]), float(basis[0, 1]), float(basis[0, 2])
-    b10, b11, b12 = float(basis[1, 0]), float(basis[1, 1]), float(basis[1, 2])
-    ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
-
     vertex_masks = []
     chunk_size = 500_000
     n_oob = 0
@@ -46,14 +36,7 @@ def _write_colors(paths, frame, dng_rgb, dng_feat, alignment, H_ply_to_dng):
 
     def sample_colors(arr):
         nonlocal remaining, n_oob, emb_rgb_sum, emb_cnt, bg_rgb_sum, bg_cnt, total_rgb_sum
-        dx = arr["x"].astype(np.float64) - ox
-        dy = arr["y"].astype(np.float64) - oy
-        dz = arr["z"].astype(np.float64) - oz
-        u = dx * b00 + dy * b01 + dz * b02
-        v = dx * b10 + dy * b11 + dz * b12
-        col = (u - u_min) * inv_res
-        row = (v_max - v) * inv_res
-
+        col, row = project_grid(arr, frame)
         x, y = map_scan_grid_to_image(col, row, flow_dx, flow_dy, H_ply_to_dng)
         rgb, valid = sample_image(dng_rgb, x, y)
         vertex_masks.append(valid)

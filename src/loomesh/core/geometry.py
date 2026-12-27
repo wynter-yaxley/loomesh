@@ -19,6 +19,38 @@ def pca_frame(points: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.n
     return origin, np.stack((u, v / np.linalg.norm(v), w)), values[::-1]
 
 
+def project_local(vertices: np.ndarray, origin: np.ndarray, axes: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Use the same arithmetic for bounds and samples, even for float32 PLY fields."""
+    x, y, z = (
+        np.subtract(vertices[k], offset, dtype=np.float64)
+        for k, offset in zip(("x", "y", "z"), origin, strict=True)
+    )
+    return tuple(x * a + y * b + z * c for a, b, c in axes)
+
+
+def project_normals(
+    vertices: np.ndarray, basis: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    x, y, z = (vertices[k].astype(np.float64, copy=False) for k in ("nx", "ny", "nz"))
+
+    def component(axis):
+        return x * axis[0] + y * axis[1] + z * axis[2]
+
+    return component(basis[0]), component(basis[1]), component(basis[2])
+
+
+def grid_coordinates(
+    u: np.ndarray, v: np.ndarray, u_min: float, v_max: float, spacing: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Divide as in ScanFrame.shape so the last pixel center stays in bounds."""
+    return (u - u_min) / spacing, (v_max - v) / spacing
+
+
+def project_grid(vertices: np.ndarray, frame: dict) -> tuple[np.ndarray, np.ndarray]:
+    u, v = project_local(vertices, frame["origin"], frame["basis"][:2])
+    return grid_coordinates(u, v, frame["u_min"], frame["v_max"], frame["mm_per_px"])
+
+
 def pixel_uv(col: np.ndarray, row: np.ndarray, width: int, height: int) -> np.ndarray:
     return np.stack(((col + 0.5) / width, 1.0 - (row + 0.5) / height), axis=-1).astype(np.float32)
 

@@ -27,12 +27,12 @@ class Operation(NamedTuple):
 # IDs identify scientific records. Each backend shares one exporter for both geometries.
 OPERATIONS = {
     "1": Operation("prepare_photo", 3, source="dng", ply=""),
-    "2": Operation("prepare_scan", 2, source="ply"),
+    "2": Operation("prepare_scan", 3, source="ply"),
     "3a": Operation("estimate_global_alignment", 6, ply=""),
-    "3b": Operation("refine_and_colorize", 4),
+    "3b": Operation("refine_and_colorize", 5),
     "4": Operation("render_scan_preview", 4, blender=True, ply="colored_ply"),
-    "5a": Operation("bake_surface_assets", 4),
-    "6a": Operation("flatten_surface", 4),
+    "5a": Operation("bake_surface_assets", 5),
+    "6a": Operation("flatten_surface", 5),
     "display": Operation("prepare_display_textures"),
     "5b": Operation("export_blender_assets", 4, blender=True, export=True),
     "6b": Operation("export_blender_assets", 4, blender=True, export=True),
