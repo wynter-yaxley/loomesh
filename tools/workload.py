@@ -9,8 +9,9 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from loomesh.core.files import digest
 from loomesh.core.io_ply import inspect_ply
-from loomesh.workflows.manifest import digest, read_current
+from loomesh.workflows.manifest import read_current
 from loomesh.workflows.paths import ArtifactPaths
 
 from .profile_run import profile

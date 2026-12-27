@@ -10,8 +10,8 @@ from pathlib import Path
 
 import psutil
 
+from loomesh.core.files import digest
 from loomesh.core.io_ply import exclusive
-from loomesh.workflows.manifest import digest
 
 from .ablation import PROTOCOL, ROOT, revision
 from .bench_history import fingerprint, record
