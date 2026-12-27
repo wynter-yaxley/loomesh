@@ -3,16 +3,24 @@
 import numpy as np
 
 
-def bilinear_sample_f32(img2d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    h, w = img2d.shape
-    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
-    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
+def _bilinear_indices(shape, xs, ys):
+    h, w = shape[:2]
+    xc = np.clip(xs.astype(np.float64, copy=False), 0.0, w - 1.0)
+    yc = np.clip(ys.astype(np.float64, copy=False), 0.0, h - 1.0)
     x0 = np.floor(xc).astype(np.int32)
     y0 = np.floor(yc).astype(np.int32)
     x1 = np.minimum(x0 + 1, w - 1)
     y1 = np.minimum(y0 + 1, h - 1)
     wx = (xc - x0).astype(np.float32)
     wy = (yc - y0).astype(np.float32)
+    return x0, y0, x1, y1, wx, wy
+
+
+def bilinear_sample_f32(img2d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    return _interpolate(img2d, *_bilinear_indices(img2d.shape, xs, ys))
+
+
+def _interpolate(img2d, x0, y0, x1, y1, wx, wy):
     v00 = img2d[y0, x0]
     v01 = img2d[y0, x1]
     v10 = img2d[y1, x0]
@@ -21,15 +29,7 @@ def bilinear_sample_f32(img2d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np
 
 
 def bilinear_sample_rgb_u8(rgb_img: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    h, w, _ = rgb_img.shape
-    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
-    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
-    x0 = np.floor(xc).astype(np.int32)
-    y0 = np.floor(yc).astype(np.int32)
-    x1 = np.minimum(x0 + 1, w - 1)
-    y1 = np.minimum(y0 + 1, h - 1)
-    wx = (xc - x0).astype(np.float32)
-    wy = (yc - y0).astype(np.float32)
+    x0, y0, x1, y1, wx, wy = _bilinear_indices(rgb_img.shape, xs, ys)
     w00 = (1.0 - wx) * (1.0 - wy)
     w01 = wx * (1.0 - wy)
     w10 = (1.0 - wx) * wy
@@ -57,8 +57,10 @@ def map_scan_grid_to_image(
     """Displace on the scan grid before projection. Invalid projections return NaN."""
     valid = _inside(col, row, flow_dx.shape)
     x, y = np.where(valid, col, 0.0), np.where(valid, row, 0.0)
-    x1 = x.astype(np.float64) + bilinear_sample_f32(flow_dx, x, y)
-    y1 = y.astype(np.float64) + bilinear_sample_f32(flow_dy, x, y)
+    weights = _bilinear_indices(flow_dx.shape, x, y)
+    x1 = x.astype(np.float64, copy=False) + _interpolate(flow_dx, *weights)
+    y1 = y.astype(np.float64, copy=False) + _interpolate(flow_dy, *weights)
+    del weights
     H = H_ply_to_dng
     with np.errstate(invalid="ignore", over="ignore"):
         den = H[2, 0] * x1 + H[2, 1] * y1 + H[2, 2]

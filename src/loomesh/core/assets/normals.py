@@ -4,10 +4,9 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
-from scipy.ndimage import binary_closing
 
 from loomesh.core.assets.mesh import MESH_STEP
-from loomesh.core.filters import masked_gaussian_filter
+from loomesh.core.raster import ScanAccumulator
 from loomesh.core.registration.mapping import bilinear_sample_f32
 
 
@@ -18,52 +17,15 @@ class ScanNormals:
     mean_w: float
 
 
-class NormalAccumulator:
-    """Aggregate chunks in grid coordinates without holding the full cloud in memory."""
-
-    def __init__(self, shape: tuple[int, int]) -> None:
-        self.count = np.zeros(shape, dtype=np.int32)
-        self.sums = np.zeros((3, *shape), dtype=np.float64)
-
-    def add(
-        self, col: np.ndarray, row: np.ndarray, nu: np.ndarray, nv: np.ndarray, nw: np.ndarray
-    ) -> None:
-        height, width = self.count.shape
-        x = np.clip(np.rint(col).astype(np.int32), 0, width - 1)
-        y = np.clip(np.rint(row).astype(np.int32), 0, height - 1)
-        index = y * width + x
-        self.count += (
-            np.bincount(index, minlength=self.count.size).astype(np.int32).reshape(self.count.shape)
-        )
-        for total, component in zip(self.sums, (nu, nv, nw), strict=True):
-            total += np.bincount(index, weights=component, minlength=self.count.size).reshape(
-                total.shape
-            )
-
-    def resolve(self) -> ScanNormals:
-        """Average, fill enclosed gaps and orient valid normals towards +w."""
-        measured = self.count > 0
-        closed = np.asarray(binary_closing(measured, structure=np.ones((5, 5), dtype=bool)), dtype=bool)
-        holes = closed & ~measured
-        fill = holes.any()
-        weights = measured.astype(np.float32)
-        inverse = 1.0 / self.count[measured]
-        components = np.zeros_like(self.sums, dtype=np.float32)
-        for plane, total in zip(components, self.sums, strict=True):
-            plane[measured] = total[measured] * inverse
-            if fill:
-                plane[holes] = masked_gaussian_filter(plane, weights, sigma=1.2)[holes]
-        u, v, w = components
-        length = np.sqrt(u**2 + v**2 + w**2)
-        good = closed & (length > 1e-6)
-        for plane in components:
-            plane[good] /= length[good]
-        mean_w = float(w[good].mean())
-        field = np.stack((u, v, w), axis=-1)
-        if mean_w < 0.0:
-            field[good] *= -1
-        field[~good] = (0, 0, 1)
-        return ScanNormals(field, closed, mean_w)
+def resolve_normals(grid: ScanAccumulator) -> ScanNormals:
+    """Orient valid normals towards +w for the tangent-space bake only."""
+    components, _, closed, good = grid.resolve()
+    mean_w = float(components[2][good].mean())
+    field = np.moveaxis(components, 0, -1)
+    if mean_w < 0.0:
+        field[good] *= -1
+    field[~good] = (0, 0, 1)
+    return ScanNormals(field, closed, mean_w)
 
 
 @dataclass(frozen=True)

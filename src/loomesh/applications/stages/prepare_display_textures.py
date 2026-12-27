@@ -9,21 +9,7 @@ import numpy as np
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.display import denoise_cloth_normals, estimate_illumination_gain, relight
 from loomesh.workflows.paths import ArtifactPaths
-
-
-def _read(path: Path) -> np.ndarray:
-    with path.open("rb") as f:
-        image = cv2.imdecode(np.frombuffer(f.read(), np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise ValueError("undecodable source texture")
-    return image[:, :, ::-1]
-
-
-def _write(path: Path, rgb: np.ndarray) -> None:
-    ok, buf = cv2.imencode(".png", rgb[:, :, ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 6])
-    if not ok:
-        raise OSError("cannot encode display texture")
-    path.write_bytes(buf.tobytes())
+from loomesh.workflows.textures import read_texture, write_texture
 
 
 def main() -> None:
@@ -49,9 +35,11 @@ def main() -> None:
                 (args.flat, ap.normal_flat_png, ap.display_normal_flat_png),
             ):
                 if enabled:
-                    _write(dst, denoise_cloth_normals(_read(src), valid, embroidery, spacing))
+                    write_texture(
+                        dst, denoise_cloth_normals(read_texture(src), valid, embroidery, spacing)
+                    )
         if args.deshadow:
-            rgb = _read(ap.albedo_png)
+            rgb = read_texture(ap.albedo_png)
             albedo = masks["albedo"]
             size = albedo.shape[::-1]
 
@@ -63,7 +51,7 @@ def main() -> None:
             mm = spacing * valid.shape[1] / size[0]
             gain = estimate_illumination_gain(rgb, albedo & up(valid), up(embroidery), mm)
             np.save(ap.illumination_gain, gain)
-            _write(ap.display_albedo_png, relight(rgb, gain))
+            write_texture(ap.display_albedo_png, relight(rgb, gain))
 
 
 if __name__ == "__main__":

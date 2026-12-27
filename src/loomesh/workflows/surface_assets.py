@@ -2,81 +2,34 @@
 
 import json
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from loomesh.core.assets.mesh import (
-    MESH_STEP,
-    PixelBox,
-    SurfaceMesh,
     build_surface_mesh,
-    preview_center,
 )
 from loomesh.core.assets.normals import (
-    NormalAccumulator,
     ScanNormals,
     bake_tangent_normals,
     normal_statistics,
+    resolve_normals,
 )
 from loomesh.core.assets.textures import ALBEDO_SCALE, bake_albedo, bake_roughness
 from loomesh.core.geometry import project_grid, project_normals
-from loomesh.core.imaging.features import detail_boxes
 from loomesh.core.io_ply import vertex_layout
-from loomesh.core.registration.mapping import sample_photo, selected_flow
+from loomesh.core.raster import CHUNK_SIZE, ScanAccumulator
 from loomesh.core.surface.cloth import EMB_THRESH
+from loomesh.workflows.aligned_scan import prepare_aligned_scan
 from loomesh.workflows.paths import ArtifactPaths
-
-CHUNK_SIZE = 500_000
-
-
-@dataclass(frozen=True)
-class AlignedScan:
-    frame: dict
-    height_mm: np.ndarray
-    valid: np.ndarray
-    inner: np.ndarray
-    scan_to_image: np.ndarray
-    response: np.ndarray
-    photo_valid: np.ndarray
-
-
-def prepare_aligned_scan(ap: ArtifactPaths, *, textures: bool = False) -> AlignedScan:
-    """Align the photo response and optionally write albedo and its validity masks."""
-    with np.load(ap.ply_frame) as archive:
-        frame = dict(archive)
-    with np.load(ap.ply_maps) as maps:
-        height = maps["height_map"].astype(np.float32)
-        valid = maps["valid_mask"].astype(bool)
-        inner = maps["inner_mask"].astype(bool)
-    if height.shape != (int(frame["grid_h"]), int(frame["grid_w"])):
-        raise ValueError("Unexpected shape for input data")
-    with np.load(ap.alignment_result) as alignment:
-        transform = alignment["H_ply_to_dng"].astype(np.float64)
-        dx, dy = selected_flow(alignment, height.shape)
-    photo = np.load(ap.dng_feat).astype(np.float32)
-    row, col = np.indices(height.shape, dtype=np.float32)
-    response, measured = sample_photo(photo, col, row, dx, dy, transform)
-    if textures:
-        _write_albedo(ap, valid, dx, dy, transform, response, measured)
-    return AlignedScan(frame, height, valid, inner, transform, response, measured)
-
-
-def write_texture(path: Path, rgb: np.ndarray) -> None:
-    """Encode an RGB PNG with the same channel convention for both products."""
-    if not cv2.imwrite(
-        str(path), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 6]
-    ):
-        raise OSError(f"Failed to write {path}")
+from loomesh.workflows.surface_mesh import save_surface_mesh
+from loomesh.workflows.textures import read_texture, write_texture
 
 
 def _write_albedo(ap, valid, dx, dy, transform, response, feature_valid):
-    bgr = cv2.imread(str(ap.dng_srgb))
-    if bgr is None:
-        raise RuntimeError(f"Failed to read {ap.dng_srgb}")
-    rgb, mask, measured = bake_albedo(np.ascontiguousarray(bgr[..., ::-1]), valid, dx, dy, transform)
+    image = read_texture(ap.dng_srgb)
+    rgb, mask, measured = bake_albedo(image, valid, dx, dy, transform)
     write_texture(ap.albedo_png, rgb)
     np.savez_compressed(
         ap.texture_validity,
@@ -92,41 +45,11 @@ def read_scan_normals(path: Path, frame: dict, grid_h: int, grid_w: int) -> Scan
     """Stream original full-density normals without modifying the scan."""
     count, dtype, offset = vertex_layout(path)
     vertices = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(count,))
-    grid = NormalAccumulator((grid_h, grid_w))
+    grid = ScanAccumulator((grid_h, grid_w))
     for start in range(0, count, CHUNK_SIZE):
         chunk = vertices[start : start + CHUNK_SIZE]
         grid.add(*project_grid(chunk, frame), *project_normals(chunk, frame["basis"]))
-    return grid.resolve()
-
-
-def save_surface_mesh(
-    mesh: SurfaceMesh, scan: AlignedScan, path: Path
-) -> tuple[dict, tuple[PixelBox, PixelBox]]:
-    """Record the two data-driven camera targets in meters."""
-    np.savez(
-        path,
-        vertices=mesh.vertices_m,
-        faces=mesh.faces,
-        uvs=mesh.uvs,
-        rotation_2d=mesh.rotation.astype(np.float64),
-        rotation_deg=np.float64(mesh.angle_deg),
-        center_offset_m=mesh.center_m.astype(np.float64),
-    )
-    low = mesh.vertices_m.min(axis=0)
-    high = mesh.vertices_m.max(axis=0)
-    main, detail = detail_boxes(np.where(scan.valid, scan.response, 0), 2)
-    return {
-        "mesh_step": MESH_STEP,
-        "mesh_verts": len(mesh.vertices_m),
-        "mesh_tris": len(mesh.faces),
-        "mesh_bytes": path.stat().st_size,
-        "bbox_min_m": low.tolist(),
-        "bbox_max_m": high.tolist(),
-        "bbox_size_m": (high - low).tolist(),
-        "rotation_deg": float(mesh.angle_deg),
-        "roi_motif_m": preview_center(mesh, scan.frame, scan.valid, main),
-        "roi_detail_m": preview_center(mesh, scan.frame, scan.valid, detail),
-    }, (main, detail)
+    return resolve_normals(grid)
 
 
 def _write_preview(ap, normal_rgb, regions, stats):
@@ -188,15 +111,15 @@ def _write_preview(ap, normal_rgb, regions, stats):
         1,
         cv2.LINE_AA,
     )
-    prev_path = ap.glb_normal_preview
-    if not cv2.imwrite(str(prev_path), cv2.cvtColor(sheet, cv2.COLOR_RGB2BGR)):
-        raise OSError(f"Failed to write {prev_path}")
+    write_texture(ap.glb_normal_preview, sheet)
 
 
 def bake_surface_assets(ap: ArtifactPaths, *, textures_only: bool = False) -> None:
     """Write shared textures and, when requested, the original surface assets."""
     start = time.perf_counter()
-    scan = prepare_aligned_scan(ap, textures=True)
+    scan, dx, dy = prepare_aligned_scan(ap)
+    _write_albedo(ap, scan.valid, dx, dy, scan.scan_to_image, scan.response, scan.photo_valid)
+    del dx, dy
     roughness, feature = bake_roughness(scan.response, scan.valid & scan.photo_valid)
     write_texture(ap.roughness_png, roughness)
     if textures_only:

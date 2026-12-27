@@ -6,12 +6,13 @@ import numpy as np
 import pytest
 
 from loomesh.core.assets.mesh import build_surface_mesh
-from loomesh.core.assets.normals import NormalAccumulator, bake_tangent_normals
+from loomesh.core.assets.normals import bake_tangent_normals, resolve_normals
 from loomesh.core.assets.textures import dilate_outside_mask_rgb
 from loomesh.core.contracts import PipelineConfig
 from loomesh.core.imaging.features import detail_boxes
+from loomesh.core.raster import ScanAccumulator
 from loomesh.core.surface.flattening import differentiate_cloth, flatten_vertices
-from loomesh.workflows.flatten_cloth import flatten_surface
+from loomesh.workflows.flatten_cloth import flatten_scan
 from loomesh.workflows.paths import ArtifactPaths
 from loomesh.workflows.surface_assets import bake_surface_assets
 
@@ -44,9 +45,9 @@ def test_flat_mesh_reversed_normals_and_enclosed_gap():
     measured = valid.copy()
     measured[6, 8] = False
     row, col = np.where(measured)
-    grid = NormalAccumulator(valid.shape)
+    grid = ScanAccumulator(valid.shape)
     grid.add(col, row, col * 0, row * 0, -np.ones_like(row))
-    normals = grid.resolve()
+    normals = resolve_normals(grid)
     assert normals.mean_w < 0 and normals.valid[6, 8]
     texture = bake_tangent_normals(mesh.grid_normals, normals, valid, valid)
     assert texture.handedness == pytest.approx(1)
@@ -70,16 +71,16 @@ def test_plain_cloth_can_be_flattened_without_baking(tmp_path):
         bake_surface_assets(ap)
     np.savez(ap.ply_frame, **frame, grid_h=24, basis=np.eye(3) * 2)
     with pytest.raises(ValueError, match="orthonormal"):
-        flatten_surface(ap, config)
+        flatten_scan(ap, config, collect_normals=True)
     np.savez(ap.ply_frame, **frame, grid_h=24, basis=np.eye(3))
-    with pytest.raises(RuntimeError, match="Failed to read"):
+    with pytest.raises(FileNotFoundError):
         bake_surface_assets(ap)
     with pytest.raises(ValueError, match="embroidery support"):
-        flatten_surface(ap, config)
+        flatten_scan(ap, config, collect_normals=True)
     header = "ply\nformat binary_little_endian 1.0\nelement vertex 1\n"
     header += "".join(f"property float {key}\n" for key in ("x", "y", "z", "nx", "ny", "nz"))
     ap.colored_ply.write_bytes((header + "end_header\n").encode() + bytes(24))
-    flatten_surface(ap, config, ply_only=True)
+    flatten_scan(ap, config)
     assert ap.flattened_colored_ply.read_bytes() == ap.colored_ply.read_bytes()
     assert not ap.mesh_data_flat.exists()
     with np.load(ap.flatten_surface) as archive:

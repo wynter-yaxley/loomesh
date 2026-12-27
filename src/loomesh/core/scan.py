@@ -3,13 +3,13 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import binary_closing, binary_erosion
+from scipy.ndimage import binary_erosion
 
 from loomesh.core.filters import masked_gaussian_filter
 from loomesh.core.geometry import grid_coordinates, pca_frame, project_local, project_normals
+from loomesh.core.raster import CHUNK_SIZE, ScanAccumulator
 
 SAMPLE_COUNT = 250_000
-CHUNK_SIZE = 500_000
 
 # Band-pass scales (tuned to suppress ~15-25mm cloth folds & 1px scan speckle while preserving 0.2-3mm embroidery relief)
 SIGMA_HEIGHT_MM = 2.0  # ~13.3 px high-pass cutoff for height relief
@@ -94,48 +94,16 @@ def estimate_scan_frame(vertices: np.ndarray, spacing_mm_per_px: float) -> ScanF
 
 def rasterize_scan(vertices: np.ndarray, frame: ScanFrame) -> ScanGrid:
     """Average the projected height and normals in each observed raster cell."""
-    grid_h, grid_w = frame.shape
-    n_pix = grid_h * grid_w
-    count = np.zeros(n_pix, dtype=np.int32)
-    sums = np.zeros((4, n_pix), dtype=np.float64)
+    grid = ScanAccumulator(frame.shape, height=True)
     for start in range(0, len(vertices), CHUNK_SIZE):
         chunk = vertices[start : start + CHUNK_SIZE]
         u, v, w = project_local(chunk, frame.origin, frame.basis)
         col, row = grid_coordinates(u, v, frame.u_min, frame.v_max, frame.spacing_mm_per_px)
-        idx = np.rint(row).astype(np.intp) * grid_w + np.rint(col).astype(np.intp)
-        count += np.bincount(idx, minlength=n_pix).astype(np.int32)
-        normals = project_normals(chunk, frame.basis)
-        for channel, weights in enumerate((w, *normals)):
-            sums[channel] += np.bincount(idx, weights=weights, minlength=n_pix)
-
-    count = count.reshape(frame.shape)
-    raw_valid = count > 0
-    inv_cnt = np.zeros(frame.shape, dtype=np.float64)
-    inv_cnt[raw_valid] = 1.0 / count[raw_valid]
-    maps = [(s.reshape(frame.shape) * inv_cnt).astype(np.float32) for s in sums]
-    return _fill_scan_grid(maps, raw_valid)
-
-
-def _fill_scan_grid(maps, raw_valid):
-    height_map, nu_map, nv_map, nw_map = maps
-    # Lightweight fill for isolated 1-2 px interior holes
-    closed_mask = binary_closing(raw_valid, structure=np.ones((5, 5), dtype=bool))
-    hole_mask = closed_mask & (~raw_valid)
-    hole_n = int(hole_mask.sum())
-    raw_mask_f = raw_valid.astype(np.float32)
-    if hole_n > 0:
-        for arr in (height_map, nu_map, nv_map, nw_map):
-            filled = masked_gaussian_filter(arr, raw_mask_f, sigma=1.2)
-            arr[hole_mask] = filled[hole_mask]
-
-    valid_mask = closed_mask
-    n_len = np.sqrt(nu_map**2 + nv_map**2 + nw_map**2)
-    good_n = valid_mask & (n_len > 1e-6)
-    nu_map[good_n] /= n_len[good_n]
-    nv_map[good_n] /= n_len[good_n]
-    nw_map[good_n] /= n_len[good_n]
-
-    return ScanGrid(height_map, nu_map, nv_map, valid_mask, raw_valid, int(raw_valid.sum()), hole_n)
+        grid.add(col, row, *project_normals(chunk, frame.basis), w)
+    maps, measured, valid, _ = grid.resolve()
+    return ScanGrid(
+        maps[3], maps[0], maps[1], valid, measured, int(measured.sum()), int((valid & ~measured).sum())
+    )
 
 
 def normalize_percentiles(arr: np.ndarray, mask: np.ndarray, lo_p: float, hi_p: float) -> np.ndarray:

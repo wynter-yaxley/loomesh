@@ -1,11 +1,12 @@
 """Flatten the cloth and optionally build display assets."""
 
 import argparse
+import time
 from pathlib import Path
 
 from loomesh.applications.options import add_flatten_options
 from loomesh.core.contracts import PipelineConfig
-from loomesh.workflows.flatten_cloth import flatten_surface
+from loomesh.workflows.flatten_cloth import flatten_scan
 from loomesh.workflows.paths import ArtifactPaths
 
 
@@ -19,7 +20,12 @@ def main() -> None:
     config = PipelineConfig(args.lam2, tuple(args.lam2_sweep))
     ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
     ap.ensure_dirs()
-    flatten_surface(ap, config, ply_only=args.ply_only)
+    started = time.perf_counter()
+    scan, fit, grid = flatten_scan(ap, config, collect_normals=not args.ply_only)
+    if grid is not None:
+        from loomesh.workflows.flat_assets import bake_flat_assets
+
+        bake_flat_assets(ap, scan, fit, grid, started)
 
 
 if __name__ == "__main__":
