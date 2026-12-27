@@ -61,7 +61,7 @@ Environment variable overrides:
 
 ## Artifact Directory Layout
 
-`ArtifactPaths` automatically discovers the first non-`*_colored.ply` and `.dng` inside `raw/` (falling back to `sample.ply` / `sample.dng` when empty).
+`ArtifactPaths` selects a single eligible PLY and DNG in `raw/`, preferring non-colored scans. If several candidates remain, specify `--ply` or `--dng` for that input. Empty directories use `sample.ply` and `sample.dng` for planning.
 
 ```text
 artifact/

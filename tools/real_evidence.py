@@ -5,6 +5,8 @@ import json
 import re
 import zipfile
 from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import asdict
 from itertools import combinations
 from pathlib import Path
 
@@ -12,7 +14,9 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.optimize import root
 
+from loomesh import ArtifactPaths, PipelineConfig, plan
 from loomesh.core.files import digest
+from loomesh.core.io_ply import vertex_layout
 from loomesh.workflows.fusion import OPERATIONS
 from loomesh.workflows.manifest import key_for, read_current, snapshot_matches
 from loomesh.workflows.sources import dependency_index
@@ -109,7 +113,7 @@ def _profile(heights, measured, samples):
 
 
 def _profile_layout(profiles):
-    if not isinstance(profiles, list) or not profiles:
+    if not isinstance(profiles, list) or len(profiles) < 3:
         raise ValueError("capture requires profiles")
     layout = {}
     for entry in profiles:
@@ -117,7 +121,12 @@ def _profile_layout(profiles):
         ids = entry["point_ids"]
         if not name or name in layout:
             raise ValueError("missing or duplicate profile ID")
-        if not ids or not all(ids) or len(set(ids)) != len(ids) or len(ids) != len(entry["samples"]):
+        if (
+            len(ids) < 2
+            or not all(ids)
+            or len(set(ids)) != len(ids)
+            or len(ids) != len(entry["samples"])
+        ):
             raise ValueError("profile point IDs must uniquely identify samples in order")
         layout[name] = ids
     return layout
@@ -126,6 +135,7 @@ def _profile_layout(profiles):
 def _observed_heights(cache):
     with np.load(cache / "ply_maps.npz") as maps, np.load(cache / "flatten_surface.npz") as surface:
         measured = maps["valid_mask"].astype(bool) & maps["measured_mask"].astype(bool)
+        measured &= surface["photo_valid"].astype(bool)
         heights = maps["height_map"] - surface["f_full"]
     return heights, measured
 
@@ -146,8 +156,16 @@ def _wheel_sources(wheel):
     return lookup
 
 
-def _verify_stage(snapshot, name, stage, sources):
+def _verify_stage(snapshot, expected, stage, sources):
+    name = expected.name
     params = stage["parameters"]
+    if (
+        tuple(params["outputs"]) != expected.outputs
+        or tuple(params["flags"]) != expected.flags
+        or set(params["upstream"]) != set(expected.needs)
+        or params["revision"] != expected.operation.revision
+    ):
+        raise ValueError(f"stage {name} violates frozen export contract")
     if params["stage"] != name or (params["script"], params["helpers"]) != sources(
         name, params["flags"]
     ):
@@ -155,13 +173,21 @@ def _verify_stage(snapshot, name, stage, sources):
     if key_for(params) != stage["key"] or set(stage["outputs"]) != set(params["outputs"]):
         raise ValueError("inconsistent stage manifest")
     for path, sha in stage["outputs"].items():
-        if digest(snapshot / path) != sha:
+        if not (snapshot / path).stat().st_size or digest(snapshot / path) != sha:
             raise ValueError("stale run output")
 
 
-def verify_run(folder: Path, inputs: dict, sources: dict) -> Path:
+def verify_run(capture: dict, sources: Callable[[str, list[str]], tuple[str, dict]]) -> Path:
     """Pin one published snapshot before verifying and measuring any output."""
+    folder, inputs = Path(capture["folder"]), capture["inputs"]
+    cfg = PipelineConfig(**capture["config"])
+    raw = capture["raw"]
+    task = plan(folder, ply=raw["ply"], dng=raw["dng"], config=cfg, targets=("assets", "flatten"))
+    if {k: digest(v) for k, v in task.inputs.items()} != inputs:
+        raise ValueError("raw input digest mismatch")
     manifest = read_current(folder)
+    if cfg.glb_backend != "blender" or key_for(manifest.get("config")) != key_for(asdict(cfg)):
+        raise ValueError("unexpected export configuration")
     run_id = manifest.get("run_id", "")
     if len(run_id) != 32 or not run_id.isalnum() or manifest.get("inputs") != inputs:
         raise ValueError("missing current snapshot or wrong raw pair")
@@ -169,12 +195,13 @@ def verify_run(folder: Path, inputs: dict, sources: dict) -> Path:
     if not snapshot_matches(snapshot, manifest):
         raise ValueError("snapshot mismatch")
     stages = manifest["stages"]
-    if not {"1", "2", "3a", "3b", "5a", "5b", "6a", "6b"} <= stages.keys():
+    if {s.name for s in task.stages} != stages.keys():
         raise ValueError("incomplete export")
-    for name, stage in stages.items():
-        _verify_stage(snapshot, name, stage, sources)
+    for expected in task.stages:
+        stage = stages[expected.name]
+        _verify_stage(snapshot, expected, stage, sources)
         params = stage["parameters"]
-        raw = OPERATIONS[name].source
+        raw = expected.operation.source
         if raw and params["source"] != inputs[raw]:
             raise ValueError("stage input mismatch")
         for parent, identity in params["upstream"].items():
@@ -212,6 +239,41 @@ def compare_baseline(folder: Path, capture: dict) -> dict:
     return delta
 
 
+def _delivered_heights(path, frame, shape, vertex_valid):
+    """Average final PLY samples per measured cell in the original local frame."""
+    count, dtype, offset = vertex_layout(path)
+    if vertex_valid.shape != (count,):
+        raise ValueError("inconsistent delivered vertex count")
+    total = np.zeros(shape)
+    samples = np.zeros(shape, dtype=np.int32)
+    basis, origin = frame["basis"], frame["origin"]
+    step = float(frame["mm_per_px"])
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        for start in range(0, count, 250_000):
+            valid = vertex_valid[start : start + 250_000]
+            block = np.fromfile(stream, dtype, len(valid))[valid]
+            xyz = np.column_stack([block[k] for k in "xyz"])
+            u, v, z = ((xyz - origin) @ basis.T).T
+            col = np.rint((u - frame["u_min"]) / step).astype(int)
+            row = np.rint((frame["v_max"] - v) / step).astype(int)
+            if np.any(col < 0) or np.any(row < 0) or not np.isfinite(z).all():
+                raise ValueError("invalid delivered coordinates")
+            np.add.at(total, (row, col), z)
+            np.add.at(samples, (row, col), 1)
+    observed = samples > 0
+    np.divide(total, samples, where=observed, out=total)
+    return total, observed
+
+
+def _check_distribution(pairs, shape):
+    xy = np.asarray(pairs)[:, :2] / (np.asarray(shape[::-1]) - 1)
+    quadrants = np.unique(xy >= 0.5, axis=0)
+    center = (np.abs(xy - 0.5) <= 0.25).all(axis=1)
+    if len(xy) < 20 or len(quadrants) != 4 or not center.any():
+        raise ValueError("need 20 distributed landmarks including center and all quadrants")
+
+
 def _observe(folder, capture):
     cache = folder / "cache"
     heights, measured = _observed_heights(cache)
@@ -220,10 +282,21 @@ def _observe(folder, capture):
         distances = landmark_errors(
             al, capture["landmarks"], float(frame["mm_per_px"]), measured, photo_shape
         )
-        valid = float(al["vertex_valid"].mean())
-    observations = {
-        p["profile_id"]: _profile(heights, measured, p["samples"]) for p in capture["profiles"]
-    }
+        _check_distribution(capture["landmarks"], measured.shape)
+        vertex_valid = al["vertex_valid"].astype(bool)
+        valid = float(vertex_valid.mean())
+        raw = capture["raw"]
+        paths = ArtifactPaths(folder, raw["ply"], raw["dng"])
+        delivered, present = _delivered_heights(
+            paths.flattened_colored_ply, frame, measured.shape, vertex_valid
+        )
+    observations = {}
+    raster_errors = []
+    for profile in capture["profiles"]:
+        samples = profile["samples"]
+        raster_errors.extend(_profile(heights, measured, samples)[1])
+        observations[profile["profile_id"]] = _profile(delivered, measured & present, samples)
+    print("raster_stitch_max_mm", float(np.max(raster_errors)))
     camera = _load(folder / "qa/dng_meta.json")
     delta = compare_baseline(folder, capture)
     metrics = {k: abs(v) for k, v in delta.items()}
@@ -242,13 +315,22 @@ def _observe(folder, capture):
         {k: e.tolist() for k, (_, e) in observations.items()},
     )
     good = camera["decode_method"] == capture["decoder"] and capture["qa_approved"] is True
-    return observations, good and all(0 <= v <= capture["limits"][k] for k, v in metrics.items())
+    return observations, good and all(
+        np.isfinite([v, capture["limits"][k]]).all() and 0 <= v <= capture["limits"][k]
+        for k, v in metrics.items()
+    )
 
 
 def _repeat_ranges(profiles):
     """Keep each physical profile and each change of acquisition separate."""
     ranges = {"photo": [], "scan": [], "combined": []}
+    complete = bool(profiles)
     for key, rows in profiles.items():
+        inputs = [row[0] for row in rows]
+        # A shared capture anchors both single-factor comparisons.
+        complete &= any(
+            all(sum(b[k] == a[k] for b in inputs) > 1 for k in ("ply", "dng")) for a in inputs
+        )
         worst = {}
         for (a, x), (b, y) in combinations(rows, 2):
             if a["ply"] == b["ply"]:
@@ -261,7 +343,6 @@ def _repeat_ranges(profiles):
         print("repeat_ranges_mm", key, worst)
         for kind, value in worst.items():
             ranges[kind].append(value)
-    complete = bool(profiles) and len(ranges["photo"]) == len(ranges["scan"]) == len(profiles)
     return ranges, complete
 
 
@@ -279,14 +360,13 @@ def evaluate(data: dict) -> dict:
         group = c["split"], c["work"], c["device"]
         ok = False
         if c.get("folder"):
-            folder = Path(c["folder"])
-            snapshot = verify_run(folder, c["inputs"], sources)
+            snapshot = verify_run(c, sources)
             layout = _profile_layout(c.get("profiles"))
             if layouts.setdefault(c["work"], layout) != layout:
                 raise ValueError("profile set or physical point order changed across captures")
             observations, ok = _observe(snapshot, c)
             for name, (heights, _) in observations.items():
-                profiles[c["work"], name].append((c["inputs"], heights))
+                profiles[group, name].append((c["inputs"], heights))
         groups[group].append(ok)
     for group, results in groups.items():
         print(group, "n", len(results), "failure_fraction", results.count(False) / len(results))

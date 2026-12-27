@@ -61,7 +61,7 @@ loomesh --artifact-dir ./artifact --render --assets --flatten
 
 ## 作品数据目录规范
 
-`ArtifactPaths` 会自动发现 `raw/` 下首个非 `*_colored.ply` 的扫描文件和 `.dng` 照片（目录为空时默认回退至 `sample.ply` / `sample.dng`）。
+`ArtifactPaths` 在 `raw/` 下自动选择唯一的扫描与照片，优先使用非 `*_colored.ply` 扫描。仍有多个候选时必须用 `--ply` 或 `--dng` 指定对应输入。空目录预览使用 `sample.ply` 和 `sample.dng`。
 
 ```text
 artifact/

@@ -48,6 +48,17 @@ def fake(monkeypatch):
     return calls
 
 
+def test_ambiguous_raw_inputs_require_explicit_pair(inputs):
+    root = inputs["artifact_dir"]
+    (root / "raw/extra.ply").touch()
+    (root / "raw/extra.dng").touch()
+    with pytest.raises(ValueError, match="--ply"):
+        plan(root)
+    with pytest.raises(ValueError, match="--dng"):
+        plan(root, ply=inputs["ply"])
+    assert plan(**inputs).inputs == {"ply": inputs["ply"], "dng": inputs["dng"]}
+
+
 def test_override_propagates(inputs, fake):
     task = plan(**inputs, targets=["assets", "render", "flatten"], blender=sys.executable)
     for stage in task.stages:

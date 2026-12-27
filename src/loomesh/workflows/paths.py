@@ -50,12 +50,16 @@ class ArtifactPaths:
             all_plys = sorted(self.raw.glob("*.ply")) if self.raw.is_dir() else []
             non_colored = [p for p in all_plys if not p.stem.endswith("_colored")]
             chosen = non_colored or all_plys
+            if len(chosen) > 1:
+                raise ValueError("multiple scans in raw, select --ply")
             self.raw_ply = chosen[0] if chosen else (self.raw / "sample.ply")
 
         if dng_path is not None:
             self.raw_dng = Path(dng_path).resolve()
         else:
             all_dngs = sorted(self.raw.glob("*.dng")) if self.raw.is_dir() else []
+            if len(all_dngs) > 1:
+                raise ValueError("multiple photos in raw, select --dng")
             self.raw_dng = all_dngs[0] if all_dngs else (self.raw / "sample.dng")
 
         self._set_outputs(self.raw_ply.stem)
