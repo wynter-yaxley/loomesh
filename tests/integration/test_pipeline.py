@@ -167,7 +167,13 @@ execute_real = pipeline.execute
 def test_clean_and_resumed_runs_agree(inputs, fake, monkeypatch):
     task = plan(**inputs)
     first = run(task)
+    snapshot = task.paths.root / ".loomesh/runs" / first["run_id"]
+    original_manifest = (snapshot / "manifest.json").read_bytes()
     second = run(task)
+    assert first["run_id"] == second["run_id"]
+    assert (snapshot / "manifest.json").read_bytes() == original_manifest
+    (snapshot / "manifest.json").unlink()
+    assert run(task)["run_id"] != first["run_id"]
     assert all(s["cached"] for s in second["stages"].values())
     force = plan(**inputs, force=True)
     with monkeypatch.context() as patch:

@@ -22,6 +22,7 @@ from loomesh.workflows.manifest import (
     digest,
     key_for,
     publish,
+    publish_hit,
     read_current,
     reusable,
 )
@@ -162,7 +163,7 @@ def _run_locked(task, raw, state, executor):
         for external in {s.blender for s in task.stages}
     }
     dependencies = source_digests(PACKAGE_DIR)
-    work.ensure_dirs()
+    pending = []
     try:
         for stage in task.stages:
             start = time.perf_counter()
@@ -181,11 +182,9 @@ def _run_locked(task, raw, state, executor):
                 params["source"] = identity[stage.operation.source]
             key = key_for(params)
             old = previous.get(name, {})
-            hit = (not task.force or name in task.skip) and reusable(ap.root, old, key, stage.outputs)
+            hit = _can_reuse(task, stage, snapshot, old, key)
             if hit:
-                hit = snapshot is not None and reusable(snapshot, old, key, stage.outputs)
-            if hit:
-                _reuse_outputs(stage, snapshot, work)
+                pending.append(stage)
                 outputs = old["outputs"]
                 print(f"[{name}] verified cache")
             else:
@@ -193,6 +192,7 @@ def _run_locked(task, raw, state, executor):
                     raise ValueError(
                         f"stage {name}: stale or missing cache, rerun without --skip-step{name}"
                     )
+                _prepare_workspace(pending, snapshot, work)
                 executor(stage, command(task, stage, work), work)
                 outputs = checked_outputs(work.root, stage.outputs)
                 _validate_report(stage, work.root)
@@ -203,6 +203,13 @@ def _run_locked(task, raw, state, executor):
                 "parameters": params,
                 "elapsed_sec": round(time.perf_counter() - start, 4),
             }
+        if (
+            snapshot is not None
+            and len(pending) == len(task.stages)
+            and publish_hit(ap.root, snapshot, manifest)
+        ):
+            return manifest
+        _prepare_workspace(pending, snapshot, work)
         publish(ap.root, work.root, manifest)
     except BaseException:
         # Only this invocation's unpublished workspace belongs to the failed attempt.
@@ -210,6 +217,22 @@ def _run_locked(task, raw, state, executor):
             shutil.rmtree(work.root, ignore_errors=True)
         raise
     return manifest
+
+
+def _can_reuse(task, stage, snapshot, old, key):
+    return (
+        snapshot is not None
+        and (not task.force or stage.name in task.skip)
+        and reusable(task.paths.root, old, key, stage.outputs)
+        and reusable(snapshot, old, key, stage.outputs)
+    )
+
+
+def _prepare_workspace(pending, snapshot, work):
+    work.ensure_dirs()
+    for stage in pending:
+        _reuse_outputs(stage, snapshot, work)
+    pending.clear()
 
 
 def _reuse_outputs(stage, snapshot, work):

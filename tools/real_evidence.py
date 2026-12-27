@@ -11,7 +11,7 @@ from scipy.ndimage import map_coordinates
 from scipy.optimize import root
 
 from loomesh.workflows.fusion import OPERATIONS
-from loomesh.workflows.manifest import digest, key_for, read_current
+from loomesh.workflows.manifest import digest, key_for, read_current, snapshot_matches
 from loomesh.workflows.sources import dependency_index
 
 
@@ -117,7 +117,7 @@ def verify_run(folder: Path, inputs: dict, sources: dict) -> Path:
     if len(run_id) != 32 or not run_id.isalnum() or manifest.get("inputs") != inputs:
         raise ValueError("missing current snapshot or wrong raw pair")
     snapshot = folder / ".loomesh/runs" / run_id
-    if _load(snapshot / "manifest.json") != manifest:
+    if not snapshot_matches(snapshot, manifest):
         raise ValueError("snapshot mismatch")
     stages = manifest["stages"]
     if not {"1", "2", "3a", "3b", "5a", "5b", "6a", "6b"} <= stages.keys():

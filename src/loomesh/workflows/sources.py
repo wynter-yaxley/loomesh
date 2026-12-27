@@ -3,12 +3,18 @@
 import ast
 import hashlib
 from collections.abc import Callable, Iterator
-from functools import cache
+from functools import cache, lru_cache
 from importlib.util import resolve_name
 from pathlib import Path
 
 
-def _imports(source: bytes, parent: str) -> Iterator[str]:
+@lru_cache(maxsize=128)
+def _imports(source: bytes, parent: str) -> tuple[str, ...]:
+    # A file is always re-read. Only identical content and package context share parsed imports.
+    return tuple(_import_names(source, parent))
+
+
+def _import_names(source: bytes, parent: str) -> Iterator[str]:
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             yield from (a.name for a in node.names)

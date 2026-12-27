@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from loomesh.core.files import digest as digest
+from loomesh.core.io_ply import atomic_output
 
 SCHEMA = 2
 
@@ -27,6 +28,31 @@ def read_current(root: Path) -> dict[str, Any]:
     if data.get("schema") != SCHEMA:
         return {}
     return data
+
+
+def snapshot_matches(snapshot: Path, manifest: dict) -> bool:
+    """Cache hits may refresh timings, never a published snapshot's inputs or outputs."""
+
+    def identity(record):
+        stages = {
+            name: {k: v for k, v in stage.items() if k not in ("cached", "elapsed_sec")}
+            for name, stage in record["stages"].items()
+        }
+        return key_for({**record, "stages": stages})
+
+    path = snapshot / "manifest.json"
+    return path.is_file() and identity(json.loads(path.read_bytes())) == identity(manifest)
+
+
+def publish_hit(root: Path, snapshot: Path, manifest: dict) -> bool:
+    """Reuse the original run ID on a verified full hit, with no links or copies of artifacts."""
+    current = {**manifest, "run_id": snapshot.name}
+    if not snapshot_matches(snapshot, current):
+        return False
+    with atomic_output(snapshot / "manifest.json", root / ".loomesh/current.json") as staged:
+        staged.write_text(json.dumps(current, indent=2, allow_nan=False), encoding="utf8")
+    manifest.update(current)
+    return True
 
 
 def checked_outputs(folder: Path, names: Iterable[str]) -> dict[str, str]:

@@ -136,8 +136,9 @@ def test_repeat_and_recover(tmp_path):
         assert statistics.median(values[-3:]) - statistics.median(values[1:4]) <= budget
     standalone = profile(_cli(root, 0.15), root, tmp_path / "cli.log")
     assert all(r["cached"] for r in read_current(root)["stages"].values())
+    assert read_current(root)["run_id"] == recovered["run_id"]
     assert not list(root.rglob("*.tmp")) and not list(root.rglob("*.part"))
-    assert len(list((state / "runs").iterdir())) == len(before) + 10
+    assert len(list((state / "runs").iterdir())) == len(before) + 1
     scan = task.paths.raw_ply
     scan.rename(scan.with_suffix(".closed")).rename(scan)
     print("warm API handles/RSS", readings, "CLI", json.dumps(standalone))
