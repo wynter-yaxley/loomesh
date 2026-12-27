@@ -74,3 +74,7 @@ python -m tools.workstation --size workstation --samples 4 --browser
 ### 独立网格压力检查
 
 资源作业的 `python tools/benchmark.py` 另列 dense_surface。常规边长 512，扩展用 `--extended`，边长 1024。每格一个不同顶点，每四邻格构成两个三角面。核对实测格总数、面尾字节、1.5 倍纹理采样和边界。wall_s 从读 PLY 至检查纹理，排除生成文件，process_peak_bytes 为整个进程的高水位。此检查和 REG-04 均独立于冻结的 v1 协议，不进入其历史窗口。
+
+### M5.10 补充证据
+
+保留 v1 消融和性能窗口。REG-05 检查重复纹样拒绝，TPS-04 用解析曲面区分内部和边缘，MAP-02 用独立像素中心公式检查贴图。指标见[验收表](testing.md#m510)。单个地标的零误差不证明整幅配准正确，统计文件无差异也不证明高度真值正确。实物另用[冻结记录与独立复采](capture-checklist.md#baseline)，与合成对照分列。

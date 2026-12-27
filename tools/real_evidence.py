@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import re
 import zipfile
 from collections import defaultdict
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -23,12 +25,16 @@ def _load(path: Path) -> dict:
 def check_inventory(captures: list[dict]) -> None:
     """Keep capture identities and development/transfer groups independent."""
     seen = set()
+    owners = {}
     groups = {"development": set(), "holdout": set()}
     devices = {"development": set(), "holdout": set()}
     for capture in captures:
         key = capture["inputs"]["ply"], capture["inputs"]["dng"]
         if key in seen or not all(key):
             raise ValueError("duplicate or empty scan and photo pair")
+        for identity in key:
+            if owners.setdefault(identity, capture["work"]) != capture["work"]:
+                raise ValueError("input reused across works")
         seen.add(key)
         groups[capture["split"]].add(capture["work"])
         devices[capture["split"]].add(capture["device"])
@@ -36,19 +42,37 @@ def check_inventory(captures: list[dict]) -> None:
         raise ValueError("need two development works and an independent holdout")
     if groups["development"] & groups["holdout"] or devices["development"] & devices["holdout"]:
         raise ValueError("work or device leaks into holdout")
-    for kind in ("ply", "dng"):
-        ids = {c["inputs"][kind] for c in captures if c["split"] == "development"}
-        if any(c["inputs"][kind] in ids for c in captures if c["split"] == "holdout"):
-            raise ValueError("input reused across splits")
 
 
-def landmark_errors(alignment: dict, pairs: list, spacing: float) -> np.ndarray:
+def _check_support(xy, measured):
+    if (xy < 0).any() or (xy > np.array(measured.shape[::-1]) - 1).any():
+        raise ValueError("landmark outside scan")
+    x, y = np.floor(xy).astype(int).T
+    u, v = np.ceil(xy).astype(int).T
+    if not (measured[y, x] & measured[y, u] & measured[v, x] & measured[v, u]).all():
+        raise ValueError("unmeasured landmark")
+
+
+def landmark_errors(
+    alignment: dict, pairs: list, spacing: float, measured: np.ndarray, photo_shape: tuple[int, int]
+) -> np.ndarray:
     """Invert photo = H(grid + flow(grid)) locally, then measure Euclidean millimeters."""
     points = np.asarray(pairs, dtype=float)
     if points.ndim != 2 or points.shape[1] != 4 or not np.isfinite(points).all():
         raise ValueError("independent grid/photo landmark pairs required")
+    if not np.isfinite(spacing) or spacing <= 0:
+        raise ValueError("invalid landmark spacing")
+    grid, photo = points[:, :2], points[:, 2:]
+    if any(len(np.unique(coords, axis=0)) != len(points) for coords in (grid, photo)):
+        raise ValueError("duplicate landmark")
+    _check_support(grid, measured)
+    if (photo < 0).any() or (photo > np.array(photo_shape[::-1]) - 1).any():
+        raise ValueError("landmark outside photo")
     inverse = np.linalg.inv(alignment["H_ply_to_dng"])
     flow = [alignment["flow_dx"], alignment["flow_dy"]]
+
+    if any(f.shape != measured.shape for f in flow):
+        raise ValueError("inconsistent landmark grid")
 
     def project(xy):
         delta = [map_coordinates(f, xy[::-1, None], order=1, cval=np.nan)[0] for f in flow]
@@ -61,6 +85,7 @@ def landmark_errors(alignment: dict, pairs: list, spacing: float) -> np.ndarray:
         result = root(lambda xy: project(xy) - target[:2] / target[2], start)
         if not result.success or not np.allclose(result.fun, 0, atol=1e-6):
             raise ValueError("unresolved inverse landmark")
+        _check_support(result.x, measured)
         return np.linalg.norm(result.x - start) * spacing
 
     return np.array([distance(pair) for pair in points])
@@ -74,6 +99,8 @@ def _profile(heights, measured, samples):
     xy = points[:, :2].astype(int)
     if np.any(xy < 0) or np.any(xy >= heights.shape[::-1]) or not np.array_equal(xy, points[:, :2]):
         raise ValueError("invalid sample centers")
+    if len(np.unique(xy, axis=0)) != len(xy):
+        raise ValueError("duplicate profile center")
     col, row = xy.T
     if not measured[row, col].all():
         raise ValueError("unmeasured stitch sample")
@@ -96,11 +123,11 @@ def _profile_layout(profiles):
     return layout
 
 
-def _measure_profiles(cache, profiles):
+def _observed_heights(cache):
     with np.load(cache / "ply_maps.npz") as maps, np.load(cache / "flatten_surface.npz") as surface:
         measured = maps["valid_mask"].astype(bool) & maps["measured_mask"].astype(bool)
         heights = maps["height_map"] - surface["f_full"]
-    return {p["profile_id"]: _profile(heights, measured, p["samples"]) for p in profiles}
+    return heights, measured
 
 
 def _wheel_sources(wheel):
@@ -146,12 +173,33 @@ def verify_run(folder: Path, inputs: dict, sources: dict) -> Path:
         raise ValueError("incomplete export")
     for name, stage in stages.items():
         _verify_stage(snapshot, name, stage, sources)
+        params = stage["parameters"]
+        raw = OPERATIONS[name].source
+        if raw and params["source"] != inputs[raw]:
+            raise ValueError("stage input mismatch")
+        for parent, identity in params["upstream"].items():
+            if identity != [stages[parent]["key"], stages[parent]["outputs"]]:
+                raise ValueError("stage upstream mismatch")
     return snapshot
 
 
-def compare_baseline(folder: Path, reference: Path) -> dict:
-    before = _load(reference)
-    after = _load(folder / "qa/assets_meta_flat.json")
+def compare_baseline(folder: Path, capture: dict) -> dict:
+    reference = Path(capture["baseline"])
+    candidate = folder / "qa/assets_meta_flat.json"
+    if reference.resolve().is_relative_to(Path(capture["folder"]).resolve()) or reference.samefile(
+        candidate
+    ):
+        raise ValueError("baseline must be separate from candidate")
+    payload = reference.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != capture["baseline_sha256"]:
+        raise ValueError("baseline digest mismatch")
+    frozen = json.loads(payload)
+    if frozen.get("inputs") != capture["inputs"] or not re.fullmatch(
+        "[0-9a-f]{40}", frozen.get("revision", "")
+    ):
+        raise ValueError("baseline inputs or source revision mismatch")
+    before = frozen["metrics"]
+    after = _load(candidate)
     metrics = ["raw_std_mm", "flat_std_mm", "flat_p99_p1_mm"]
     delta = {k: after["cloth_stats"][k] - before["cloth_stats"][k] for k in metrics}
     old = before["embroidery_stats"]
@@ -166,12 +214,18 @@ def compare_baseline(folder: Path, reference: Path) -> dict:
 
 def _observe(folder, capture):
     cache = folder / "cache"
+    heights, measured = _observed_heights(cache)
+    photo_shape = np.load(cache / "dng_feat.npy", mmap_mode="r").shape
     with np.load(cache / "alignment_result.npz") as al, np.load(cache / "ply_frame.npz") as frame:
-        distances = landmark_errors(al, capture["landmarks"], float(frame["mm_per_px"]))
+        distances = landmark_errors(
+            al, capture["landmarks"], float(frame["mm_per_px"]), measured, photo_shape
+        )
         valid = float(al["vertex_valid"].mean())
-    observations = _measure_profiles(cache, capture["profiles"])
+    observations = {
+        p["profile_id"]: _profile(heights, measured, p["samples"]) for p in capture["profiles"]
+    }
     camera = _load(folder / "qa/dng_meta.json")
-    delta = compare_baseline(folder, Path(capture["baseline"]))
+    delta = compare_baseline(folder, capture)
     metrics = {k: abs(v) for k, v in delta.items()}
     metrics.update(
         landmark_p95_mm=float(np.percentile(distances, 95)),
@@ -192,11 +246,23 @@ def _observe(folder, capture):
 
 
 def _repeat_ranges(profiles):
-    if any(len(p) < 2 for p in profiles.values()):
-        return []
-    ranges = {key: float(np.ptp(np.stack(p), axis=0).max()) for key, p in profiles.items()}
-    print("repeat_ranges_mm", ranges)
-    return list(ranges.values())
+    """Keep each physical profile and each change of acquisition separate."""
+    ranges = {"photo": [], "scan": [], "combined": []}
+    for key, rows in profiles.items():
+        worst = {}
+        for (a, x), (b, y) in combinations(rows, 2):
+            if a["ply"] == b["ply"]:
+                kind = "photo"
+            elif a["dng"] == b["dng"]:
+                kind = "scan"
+            else:
+                kind = "combined"
+            worst[kind] = max(worst.get(kind, 0.0), float(np.max(np.abs(x - y))))
+        print("repeat_ranges_mm", key, worst)
+        for kind, value in worst.items():
+            ranges[kind].append(value)
+    complete = bool(profiles) and len(ranges["photo"]) == len(ranges["scan"]) == len(profiles)
+    return ranges, complete
 
 
 def evaluate(data: dict) -> dict:
@@ -220,9 +286,13 @@ def evaluate(data: dict) -> dict:
                 raise ValueError("profile set or physical point order changed across captures")
             observations, ok = _observe(snapshot, c)
             for name, (heights, _) in observations.items():
-                profiles[c["work"], name].append(heights)
+                profiles[c["work"], name].append((c["inputs"], heights))
         groups[group].append(ok)
     for group, results in groups.items():
         print(group, "n", len(results), "failure_fraction", results.count(False) / len(results))
-    ranges = _repeat_ranges(profiles)
-    return {"passed": all(all(values) for values in groups.values()), "repeat_ranges_mm": ranges}
+    ranges, complete = _repeat_ranges(profiles)
+    return {
+        "passed": all(all(values) for values in groups.values()),
+        "repeat_ranges_mm": ranges,
+        "repeat_complete": complete,
+    }

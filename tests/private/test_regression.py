@@ -26,4 +26,5 @@ def test_repeatability_transfer(evidence):
     result, limit = evidence
     ranges = result["repeat_ranges_mm"]
     print("repeat_ranges_mm", ranges)
-    assert result["passed"] and ranges and max(ranges) <= limit
+    assert result["passed"] and result["repeat_complete"]
+    assert all(0 <= v <= limit for group in ranges.values() for v in group)

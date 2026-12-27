@@ -9,7 +9,14 @@ from loomesh import pipeline
 from loomesh.core.files import digest
 from loomesh.workflows import runner
 from loomesh.workflows.paths import PACKAGE_DIR
-from tools.real_evidence import _measure_profiles, check_inventory, evaluate, landmark_errors
+from tools.real_evidence import (
+    _observed_heights,
+    _profile,
+    check_inventory,
+    compare_baseline,
+    evaluate,
+    landmark_errors,
+)
 
 
 def _capture(work, device, dng, split="development"):
@@ -23,6 +30,7 @@ def test_reject_aliases_and_split_leakage():
     for extra in (
         [],
         [held, held],
+        [held, _capture("b", "y", "a1")],
         [{**held, "device": "y"}],
         [{**held, "work": "a"}],
         [_capture("c", "z", "a1", "holdout")],
@@ -35,10 +43,23 @@ def test_landmarks_invert_both_transforms():
     y, x = np.indices((20, 20), dtype=float)
     al = {"H_ply_to_dng": np.diag([3, 2, 1]), "flow_dx": 0.1 * x, "flow_dy": 0.2 * y}
     # Photo (19.8,19.2) maps back to grid (6,8), five grid cells from (3,4).
-    np.testing.assert_allclose(landmark_errors(al, [[3, 4, 19.8, 19.2]], 0.15), [0.75])
+    measured = np.ones(x.shape, bool)
+
+    def errors(pairs):
+        return landmark_errors(al, pairs, 0.15, measured, (24, 24))
+
+    np.testing.assert_allclose(errors([[3, 4, 19.8, 19.2]]), [0.75])
     for pairs in ([], [[1, 2, np.nan, 0]], [[1, 2, 500, 500]]):
         with pytest.raises(ValueError):
-            landmark_errors(al, pairs, 0.15)
+            errors(pairs)
+    measured[8, 6] = False
+    with pytest.raises(ValueError, match="unmeasured"):
+        errors([[3, 4, 19.8, 19.2]])
+    al["H_ply_to_dng"] = np.array([[1.0, 0, -3], [0, 1, 0], [0, 0, 1]])
+    with pytest.raises(ValueError, match="outside photo"):
+        errors([[1, 5, -1.9, 6]])
+    with pytest.raises(ValueError, match="duplicate"):
+        errors([[3, 4, 3, 4]] * 2)
 
 
 def _simulate(stage, cmd, work):
@@ -53,6 +74,7 @@ def _simulate(stage, cmd, work):
     qa = work.qa
     grid = np.ones((10, 10))
     if stage.name == "1":
+        np.save(work.dng_feat, grid)
         (qa / "dng_meta.json").write_text('{"decode_method":"synthetic"}')
     if stage.name == "2":
         np.savez(
@@ -83,13 +105,24 @@ def _fake_run(folder, capture):
         path.write_text(capture["inputs"][k])
     report = pipeline.run(task)
     capture["inputs"] = report["inputs"]
-    (folder / "baseline.json").write_bytes(
-        task.paths.assets_meta_flat.read_bytes().replace(b"main_motif", b"main_flower")
+    baseline = folder.with_suffix(".json")
+    baseline.write_text(
+        json.dumps(
+            {
+                "revision": "a" * 40,
+                "inputs": report["inputs"],
+                "metrics": {
+                    "cloth_stats": {"raw_std_mm": 2, "flat_std_mm": 0.1, "flat_p99_p1_mm": 0.2},
+                    "embroidery_stats": {"main_flower_mean_mm": 1},
+                },
+            }
+        )
     )
     metrics = "raw_std_mm flat_std_mm flat_p99_p1_mm motif_mm landmark_p95_mm stitch_max_mm invalid_fraction annotation_mm"
     capture.update(
         folder=folder,
-        baseline=folder / "baseline.json",
+        baseline=baseline,
+        baseline_sha256=digest(baseline),
         annotation_mm=0.0,
         decoder="synthetic",
         qa_approved=True,
@@ -116,13 +149,22 @@ def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeyp
         _capture("c", "z", "c2", "holdout"),
         _capture("b", "y", "b2"),
     ]
+    for i in (0, 1, 3):
+        source = captures[i]
+        captures.append({**source, "inputs": {**source["inputs"], "ply": source["work"] + "-rescan"}})
     data = {"wheel": wheel, "sha256": digest(wheel), "captures": captures}
     for i, c in enumerate(captures):
         _fake_run(tmp_path / str(i), c)
     profiles = captures[2]["profiles"]
     profiles.reverse()
     profiles[0]["samples"][0][0] = 3
-    assert evaluate(data) == {"passed": True, "repeat_ranges_mm": [0.0] * 9}
+    result = evaluate(data)
+    assert result["passed"] and result["repeat_complete"]
+    assert result["repeat_ranges_mm"] == {k: [0.0] * 9 for k in ("photo", "scan", "combined")}
+    only_photo = evaluate({**data, "captures": captures[:6]})
+    assert not only_photo["repeat_complete"] and not only_photo["repeat_ranges_mm"]["scan"]
+    _check_baseline(captures[0])
+
     profiles[-1]["samples"][1][2] = 1.2
     assert not evaluate(data)["passed"]
     profiles[-1]["samples"][1][2] = 1
@@ -139,7 +181,7 @@ def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeyp
     captures[-1]["qa_approved"] = False
     assert not evaluate(data)["passed"]
     captures.pop(2)
-    assert not evaluate(data)["repeat_ranges_mm"]
+    assert not evaluate(data)["repeat_complete"]
     captures[-1].pop("folder")
     assert not evaluate(data)["passed"]
     with pytest.raises(ValueError, match="candidate"):
@@ -166,6 +208,17 @@ def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeyp
         evaluate(data)
 
 
+def _check_baseline(capture):
+    folder = capture["folder"]
+    for change in (
+        {"baseline": folder / "qa/assets_meta_flat.json"},
+        {"baseline_sha256": "wrong"},
+        {"inputs": {"dng": "different"}},
+    ):
+        with pytest.raises(ValueError, match="baseline"):
+            compare_baseline(folder, {**capture, **change})
+
+
 def test_interpolated_grid_is_not_an_observation(tmp_path):
     np.savez(tmp_path / "flatten_surface.npz", f_full=np.zeros((1, 2)))
     np.savez(
@@ -176,4 +229,6 @@ def test_interpolated_grid_is_not_an_observation(tmp_path):
     )
     for col, error in ((0, "unmeasured"), (1, "unmeasured"), (2, "centers")):
         with pytest.raises(ValueError, match=error):
-            _measure_profiles(tmp_path, [{"profile_id": "line", "samples": [[col, 0, 1]]}])
+            _profile(*_observed_heights(tmp_path), [[col, 0, 1]])
+    with pytest.raises(ValueError, match="duplicate"):
+        _profile(*_observed_heights(tmp_path), [[0, 0, 1], [0, 0, 2]])

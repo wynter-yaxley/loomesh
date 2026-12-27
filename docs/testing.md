@@ -160,13 +160,13 @@ python tools/quality.py suite local bench
 | 字段 | 要求 |
 |---|---|
 | `work`、`device`、`split` | 匿名作品与设备分组。至少两件 development 作品，holdout 的作品、设备和原始文件均与开发组隔离 |
-| `inputs`、`folder`、`baseline` | inputs 内为 ply、dng 两个 SHA-256。folder 对应本次输出目录。拒绝的采集留空并计入失败率。baseline 为冻结的展平元数据文件 |
+| `inputs`、`folder`、`baseline`、`baseline_sha256` | inputs 内为 ply、dng 两个 SHA-256。folder 对应本次输出目录。拒绝的采集留空并计入失败率。baseline 指向输出目录外的[冻结记录](capture-checklist.md#baseline)，校验其 SHA-256、来源版本格式与两份原件摘要 |
 | `decoder`、`qa_approved` | 预期 decode_method、人工核验导出和质检图后的布尔结论 |
-| `landmarks`、`annotation_mm` | 独立标注的 [栅格列, 栅格行, 显影图 x, 显影图 y] 列表和标注分歧。先逆单应，再局部求解位移场的逆，换算到毫米 |
-| `profiles` | 非空列表。每条含采集内唯一的 `profile_id`、有序且不重复的 `point_ids` 及等长 `samples`。每点为 [栅格整列, 整行, 相对独立底布的参考高度 mm]。复采时同件剖面集合、同一剖面内的物理点编号及顺序一致，允许栅格坐标变化 |
+| `landmarks`、`annotation_mm` | 独立标注的 [栅格列, 栅格行, 显影图 x, 显影图 y] 列表和标注分歧。禁止重复坐标，照片必须在显影域内，扫描端及反解点的插值邻域均须实测有效。先逆单应，再局部求解位移场的逆，换算到毫米 |
+| `profiles` | 非空列表。每条含采集内唯一的 `profile_id`、有序且不重复的 `point_ids` 及等长 `samples`。同条剖面不得对一个位置重复编号。每点为 [栅格整列, 整行, 相对独立底布的参考高度 mm]。复采时同件剖面集合、同一剖面内的物理点编号及顺序一致，允许栅格坐标变化 |
 | `limits` | 逐件预先约定的绝对差上限 raw_std_mm、flat_std_mm、flat_p99_p1_mm、motif_mm，以及 landmark_p95_mm、stitch_max_mm、annotation_mm 和 invalid_fraction |
 
-REAL-01 逐件检查阶段代码和产物摘要、相机、历史差异、人工地标、剖面与 QA。主图案掩码随配准变化，均值不能替代独立剖面。REAL-02 要求每件作品每个登记主剖面至少两组不同原始输入的重拍或重扫，计算各匹配剖面的最大点间极差并按组报告失败比例。仅重跑同一文件不能证明采集重复性。清单由维护者核定，文件摘要无法证明采集独立性。两项均不计入公开 CI 成功数。
+REAL-01 逐件检查阶段代码和产物摘要、相机、历史差异、人工地标、剖面与 QA。主图案掩码随配准变化，均值不能替代独立剖面。REAL-02 要求每件作品的每条剖面都有固定 PLY 的重拍及固定 DNG 的重扫。两者都变时归联合复采。分别取同点最大绝对差，三类已观测值均须不大于 repeat_limit_mm。联合复采不能补齐单因素对照。仅重跑同一文件不能证明采集重复性。清单由维护者核定，文件摘要无法证明采集独立性。两项均不计入公开 CI 成功数。
 
 
 ### 4.6　M5 展示分支与 WebGL
