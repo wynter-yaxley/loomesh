@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from loomesh import pipeline
+from loomesh.workflows import runner
 from loomesh.workflows.manifest import digest
 from loomesh.workflows.paths import PACKAGE_DIR
 from tools.real_evidence import _profile, check_inventory, evaluate, landmark_errors
@@ -100,7 +101,7 @@ def _fake_run(folder, capture):
 
 
 def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline, "execute", _simulate)
+    monkeypatch.setattr(runner, "execute", _simulate)
     wheel = tmp_path / "fixture.whl"
     with ZipFile(wheel, "w") as z:
         for p in PACKAGE_DIR.rglob("*.py"):

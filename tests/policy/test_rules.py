@@ -24,18 +24,20 @@ assert not ({{'bpy','torch'}} & sys.modules.keys())
 def test_layers_are_acyclic():
     check_layers(sources())
     for example in [
-        {"geometry": "from . import cli", "cli": ""},
+        {"pipeline": "from .applications.cli import main", "applications.cli": ""},
         {"a": "from .b import x", "b": "import loomesh.a"},
-        {"warp": "import bpy"},
-        {"geometry": "from loomesh.applications.cli import main", "applications.cli": ""},
+        {"core.geometry": "import bpy"},
         {"core.geometry": "from tools import workload"},
         {"core.geometry": "from .scan import project", "core.scan": ""},
-        {"step_display": "from .step_portable import main", "step_portable": ""},
+        {
+            "applications.stages.bake": "from .export import main",
+            "applications.stages.export": "",
+        },
         {"core.math": "from ..workflows import run", "workflows.run": ""},
         {"core.one.a": "from .b import go", "core.one.b": "import loomesh.core.one.a"},
         {"workflows.tasks": "from loomesh.applications.cli import parser", "applications.cli": ""},
         {"core.io": "from subprocess import run"},
-        {"core.inner": "from loomesh import io_ply", "io_ply": ""},
+        {"core.inner": "from loomesh import pipeline", "pipeline": ""},
     ]:
         with pytest.raises(ValueError):
             check_layers(example)
@@ -93,7 +95,8 @@ def test_repository_filenames():
         ]
     )
     for path in (
-        "src/loomesh/step7_bake.py",
+        "src/loomesh/geometry.py",
+        "src/loomesh/applications/stages/step7_bake.py",
         "src/loomesh/core/align_final.py",
         "src/loomesh/core/utils.py",
         "src/loomesh/core/utils/geometry.py",

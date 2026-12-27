@@ -26,7 +26,7 @@ def test_synthetic_pipeline(tmp_path):
     camera(photo)
     scan(ply)
     task = pipeline.plan(tmp_path / "art", ply=ply, dng=photo, targets=["flatten"])
-    task = replace(task, stages=tuple(s for s in task.stages if not s.blender))
+    task = replace(task, stages=tuple(s for s in task.stages if not s.operation.blender))
     ap = task.paths
     result = pipeline.run(task)
     assert read_current(ap.root) == json.loads(json.dumps(result))

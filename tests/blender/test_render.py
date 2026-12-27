@@ -6,8 +6,9 @@ import cv2
 import numpy as np
 
 from loomesh import PipelineConfig, pipeline
+from loomesh.workflows import runner
 from tests.blender.support import check_coverage, instrument
-from tools.coverage_gate import BLENDER_PREVIEW, BLENDER_STEPS
+from tools.coverage_gate import BLENDER_PREVIEW
 
 
 def test_colored_ply_render(tmp_path):
@@ -48,12 +49,10 @@ end_header
         mm_per_px=1,
     )
     stage = next(s for s in task.stages if s.name == "4")
-    cmd = pipeline.command(task, stage, ap)
-    cmd = instrument(
-        cmd, ap.root, BLENDER_PREVIEW, BLENDER_STEPS[:1], Path(__file__).with_name("preview_probe.py")
-    )
-    pipeline.execute(stage, [*cmd, "--device", "CPU", "--res", "192x144"], ap)
-    check_coverage(ap.root, BLENDER_PREVIEW, BLENDER_STEPS[:1])
+    cmd = runner.command(task, stage, ap)
+    cmd = instrument(cmd, ap.root, BLENDER_PREVIEW, Path(__file__).with_name("preview_probe.py"))
+    runner.execute(stage, [*cmd, "--device", "CPU", "--res", "192x144"], ap)
+    check_coverage(ap.root, BLENDER_PREVIEW)
     sheet = cv2.imread(str(ap.render_3d_check))
     assert sheet.shape == (288, 384, 3)
     for row in np.vsplit(sheet, 2):

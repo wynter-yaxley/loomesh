@@ -149,7 +149,6 @@ def test_multiscale_affine_landmarks(tmp_path):
     import cv2
 
     from loomesh import ArtifactPaths
-    from loomesh.workflows.paths import PACKAGE_DIR
 
     ap = ArtifactPaths(tmp_path)
     ap.ensure_dirs()
@@ -175,7 +174,8 @@ def test_multiscale_affine_landmarks(tmp_path):
     subprocess.run(
         [
             sys.executable,
-            str(PACKAGE_DIR / "step3_align_and_map.py"),
+            "-m",
+            "loomesh.applications.stages.estimate_global_alignment",
             "--artifact-dir",
             str(tmp_path),
         ],

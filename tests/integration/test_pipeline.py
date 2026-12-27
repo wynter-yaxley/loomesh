@@ -10,8 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from loomesh import ArtifactPaths, PipelineConfig, pipeline, plan, run
-from loomesh.run_pipeline import from_args, parser
+from loomesh import ArtifactPaths, PipelineConfig, plan, run
+from loomesh.applications.cli import from_args, parser
+from loomesh.workflows import runner
 from tools.quality import ROOT
 
 
@@ -43,18 +44,18 @@ def fake(monkeypatch):
             else:
                 output.write_bytes(b"asset")
 
-    monkeypatch.setattr(pipeline, "execute", execute)
+    monkeypatch.setattr(runner, "execute", execute)
     return calls
 
 
 def test_override_propagates(inputs, fake):
     task = plan(**inputs, targets=["assets", "render", "flatten"], blender=sys.executable)
     for stage in task.stages:
-        args = pipeline.command(task, stage, task.paths)
+        args = runner.command(task, stage, task.paths)
         if stage.name not in ("1", "3a"):
             path = Path(args[args.index("--ply") + 1])
             assert path == (task.paths.colored_ply if stage.name == "4" else inputs["ply"])
-        if stage.blender:
+        if stage.operation.blender:
             assert args.index("--python-exit-code") < args.index("--python")
     run(task)
     assert task.paths.flattened_glb.name == "external scan_flattened.glb"
@@ -120,7 +121,7 @@ def test_api_cli_step_parity(inputs, capsys):
     assert "--ply-only" in commands and "--lam2 4.0" in commands
     assert not api.paths.cache.exists() and not (api.paths.root / ".loomesh").exists()
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "src/loomesh/run_pipeline.py"), *flags],
+        [sys.executable, "-m", "loomesh", *flags],
         capture_output=True,
         check=True,
     )
@@ -143,25 +144,27 @@ def test_blender_failure_propagates(inputs, monkeypatch, fake):
     run(task)
     current = task.paths.root / ".loomesh/current.json"
     before = current.read_bytes()
-    mocked = pipeline.execute
+    mocked = runner.execute
     real = execute_real
 
     def broken(stage, cmd, work):
-        if not stage.blender:
+        if not stage.operation.blender:
             mocked(stage, cmd, work)
         else:
             real(stage, cmd, work)
 
-    monkeypatch.setattr(pipeline, "execute", broken)
+    monkeypatch.setattr(runner, "execute", broken)
     for code in [1, 0]:
-        monkeypatch.setattr(subprocess, "run", lambda cmd, code=code: SimpleNamespace(returncode=code))
+        monkeypatch.setattr(
+            subprocess, "run", lambda cmd, code=code, **kwargs: SimpleNamespace(returncode=code)
+        )
         with pytest.raises(RuntimeError, match="exit code" if code else "missing"):
             run(plan(**inputs, targets=["assets"], blender=sys.executable, force=True))
         assert current.read_bytes() == before
         assert task.paths.glb.read_bytes() == b"asset"
 
 
-execute_real = pipeline.execute
+execute_real = runner.execute
 
 
 def test_clean_and_resumed_runs_agree(inputs, fake, monkeypatch):
@@ -177,14 +180,14 @@ def test_clean_and_resumed_runs_agree(inputs, fake, monkeypatch):
     assert all(s["cached"] for s in second["stages"].values())
     force = plan(**inputs, force=True)
     with monkeypatch.context() as patch:
-        original = pipeline.execute
+        original = runner.execute
 
         def interrupt(stage, cmd, work):
             if stage.name == "3b":
                 raise RuntimeError("interrupt")
             original(stage, cmd, work)
 
-        patch.setattr(pipeline, "execute", interrupt)
+        patch.setattr(runner, "execute", interrupt)
         with pytest.raises(RuntimeError, match="interrupt"):
             run(force)
     for report in (run(task), run(force)):
@@ -192,7 +195,7 @@ def test_clean_and_resumed_runs_agree(inputs, fake, monkeypatch):
             n: r["outputs"] for n, r in first["stages"].items()
         }
     proc = subprocess.run(
-        [sys.executable, "-O", "-m", "loomesh.cli", "--lam2", "nan", "--dry-run"],
+        [sys.executable, "-O", "-m", "loomesh", "--lam2", "nan", "--dry-run"],
         env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
         capture_output=True,
     )
@@ -214,14 +217,15 @@ def test_config_contract_parity(inputs, fake):
         PipelineConfig(unknown_setting=True)
 
 
-def test_algorithm_and_grid_invalidation(inputs, fake):
-    from dataclasses import replace
+def test_algorithm_and_grid_invalidation(inputs, fake, monkeypatch):
+    from loomesh.workflows.fusion import OPERATIONS
 
     task = plan(**inputs)
     run(task)
     fake.clear()
-    modified = tuple(replace(s, revision=2) if s.name == "3a" else s for s in task.stages)
-    run(replace(task, stages=modified))
+    op = OPERATIONS["3a"]
+    monkeypatch.setitem(OPERATIONS, "3a", op._replace(revision=op.revision + 1))
+    run(plan(**inputs))
     assert fake == ["3a", "3b"]
     fake.clear()
     run(plan(**inputs, config=PipelineConfig(grid_spacing_mm=0.2)))
@@ -285,7 +289,7 @@ def test_export_options_and_failure(inputs, fake):
     )
     assert [s.name for s in task.stages][-3:] == ["display", "5b", "6b"]
     for stage in task.stages[-2:]:
-        assert stage.blender and "display" in stage.needs
+        assert stage.operation.blender and "display" in stage.needs
         assert {"--denoise-cloth", "--deshadow"} <= set(stage.flags)
     flags = ["--assets", "--glb-backend", "python", "--deshadow", "--web-max-texture", "512"]
     portable = from_args(parser().parse_args(flags))
@@ -294,7 +298,7 @@ def test_export_options_and_failure(inputs, fake):
         config=PipelineConfig(deshadow=True, glb_backend="python", web_max_texture=512),
     )
     assert portable.stages == expected.stages
-    assert not any(s.blender for s in portable.stages)
+    assert not any(s.operation.blender for s in portable.stages)
     assert portable.stages[-2].outputs == (
         "processed/textures/albedo_display.png",
         "cache/illumination_gain.npy",
@@ -309,8 +313,6 @@ def test_export_options_and_failure(inputs, fake):
 
 
 def test_source_invalidation(inputs, fake, monkeypatch, tmp_path):
-    from loomesh.workflows import runner
-
     package = tmp_path / "loomesh"
     shutil.copytree(runner.PACKAGE_DIR, package, ignore=shutil.ignore_patterns("__pycache__"))
     monkeypatch.setattr(runner, "PACKAGE_DIR", package)
@@ -321,7 +323,8 @@ def test_source_invalidation(inputs, fake, monkeypatch, tmp_path):
     with scan.open("a", encoding="utf8") as source:
         source.write("\nfrom .fixture import LIMIT\n")
     task = plan(**inputs)
-    run(task)
+    result = run(task)
+    assert "applications/__init__.py" in result["stages"]["1"]["parameters"]["helpers"]
     fake.clear()
     (package / "unused.py").write_text("VALUE = 1")
     run(task)
@@ -338,8 +341,11 @@ def test_cli_verified_summary(inputs, fake, capsys, monkeypatch):
     monkeypatch.setenv("LOOMESH_ARTIFACT_DIR", str(inputs["artifact_dir"]))
     monkeypatch.delenv("BLENDER_BIN", raising=False)
     assert resolve_blender()
+    main(["--check-paths"])
+    listing = capsys.readouterr().out
+    assert "stem: a" in listing and "ply_maps:" in listing and not fake
     main(["--flatten-ply"])
-    main(["--flatten-ply", "--skip-step3"])
+    main(["--flatten-ply", "--skip", "3a", "3b"])
     assert fake == ["1", "2", "3a", "3b", "6a"]
     assert capsys.readouterr().out.count("(cached)") == 5
     with pytest.raises(SystemExit) as exc:
@@ -364,6 +370,8 @@ def test_plan_constraints(inputs):
 def test_selected_interpreter_identity(inputs, fake, monkeypatch):
     with pytest.raises(FileNotFoundError):
         run(plan(**inputs, python="absent-python-executable"))
+    relative = Path("venv") / "python"
+    assert plan(**inputs, python=relative).python == str(relative.absolute())
     calls = []
 
     def probe(command, **kwargs):

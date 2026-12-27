@@ -41,7 +41,9 @@ def dependency_index(files: dict[str, bytes]) -> Callable[[str], dict[str, str]]
     def dependencies(source: str) -> set[str]:
         parent = ".".join(("loomesh", *Path(source).parent.parts))
         paths = {modules[name] for name in _imports(files[source], parent) if name in modules}
-        paths.add(modules[parent])
+        # Importing a nested entry point also executes each parent package.
+        parts = parent.split(".")
+        paths.update(modules[".".join(parts[:i])] for i in range(1, len(parts) + 1))
         return paths
 
     def collect(script: str) -> dict[str, str]:

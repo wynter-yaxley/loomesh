@@ -1,11 +1,12 @@
-"""Exercise installed single-step scripts against a deterministic binary scan."""
+"""Exercise installed stage modules against a deterministic binary scan."""
 
 import subprocess
+import sys
 
 import numpy as np
 
 from loomesh import ArtifactPaths, plan
-from loomesh.pipeline import command
+from loomesh.workflows.runner import command
 
 
 def test_project_bake_and_flatten(tmp_path):
@@ -86,3 +87,25 @@ def test_project_bake_and_flatten(tmp_path):
     assert np.isfinite(result["z"]).all()
     assert np.std(result["z"]) < np.std(points[:, 2]) * 0.1
     assert ap.flatten_surface.exists() and not ap.mesh_data_flat.exists()
+
+
+def test_display_stage_selects_only_requested_maps(tmp_path):
+    from tools.asset_fixture import make_assets
+
+    ap = make_assets(tmp_path)
+    valid = np.ones((128, 128), bool)
+    np.savez(ap.ply_frame, mm_per_px=0.15)
+    np.savez(ap.texture_validity, feature=valid, embroidery=~valid, albedo=valid)
+    cmd = [
+        sys.executable,
+        "-m",
+        "loomesh.applications.stages.prepare_display_textures",
+        "--artifact-dir",
+        str(tmp_path),
+    ]
+    for flags in ([], ["--denoise-cloth"]):
+        assert subprocess.run([*cmd, *flags], capture_output=True).returncode == 2
+    subprocess.run([*cmd, "--denoise-cloth", "--flat"], check=True)
+    assert ap.display_normal_flat_png.exists() and not ap.display_albedo_png.exists()
+    subprocess.run([*cmd, "--deshadow"], check=True)
+    assert ap.display_albedo_png.exists() and not ap.display_normal_png.exists()

@@ -26,7 +26,7 @@
       "id": "ARCH-01",
       "test": "test_import_is_quiet",
       "fixture": "空工作目录、额外 argv，逐个导入公共模块和已迁移阶段",
-      "acceptance": "无解析参数、写盘、启动进程或导入 bpy、torch 的副作用。旧 3a/3b 在 M2 接入此检查"
+      "acceptance": "无解析参数、写盘、启动进程或导入 bpy、torch 的副作用。涵盖包级命令与所有阶段"
     },
     {
       "milestone": "M0",
@@ -169,7 +169,7 @@
       "suite": "integration",
       "id": "CLI-04",
       "test": "test_api_cli_step_parity",
-      "fixture": "同一小样分别经 Python API、CLI 和保留的单步脚本，含 dry-run",
+      "fixture": "同一小样分别经 Python API、CLI 和独立阶段模块，含 dry-run",
       "acceptance": "解析结果、依赖、目标、默认参数及产物语义一致，预演无副作用"
     },
     {
@@ -378,7 +378,7 @@
       "id": "PKG-02",
       "test": "test_sdist_to_wheel",
       "fixture": "在干净目录从 sdist 重建 wheel，另测直接构建 wheel",
-      "acceptance": "两种安装均能从仓库外运行小型流程。包中无私有数据，单步脚本可定位"
+      "acceptance": "两种安装均能从仓库外运行小型流程。包中无私有数据，模块清单与当前源码一致，单步模块可定位"
     },
     {
       "milestone": "M4",
@@ -506,7 +506,7 @@
       "id": "ARCH-03",
       "test": "test_repository_filenames",
       "fixture": "仓库清单及嵌套包、测试与文档名称反例",
-      "acceptance": "Python 与包名为小写下划线，保留历史脚本入口，拒绝新增编号脚本和不合规文档名"
+      "acceptance": "Python 与包名为小写下划线，包根仅允许 __init__、__main__、pipeline 三个模块，拒绝编号脚本和不合规文档名"
     },
     {
       "milestone": "M5.75",

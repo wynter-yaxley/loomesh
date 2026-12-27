@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -29,21 +28,27 @@ from loomesh.workflows.manifest import (
 from loomesh.workflows.paths import PACKAGE_DIR, ArtifactPaths
 from loomesh.workflows.sources import source_digests
 
-Executor = Callable[[Stage, list[str], ArtifactPaths], None]
-
 
 def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
-    script = str(PACKAGE_DIR / stage.script)
+    op = stage.operation
     cmd = (
-        [task.blender, "--background", "--python-exit-code", "1", "--python", script, "--"]
-        if stage.blender
-        else [task.python, script]
+        [
+            task.blender,
+            "--background",
+            "--python-exit-code",
+            "1",
+            "--python",
+            str(PACKAGE_DIR / op.script),
+            "--",
+        ]
+        if op.blender
+        else [task.python, "-m", f"loomesh.applications.stages.{op.module}"]
     )
     cmd.extend(["--artifact-dir", str(work.root)])
-    if stage.operation.source == "dng":
+    if op.source == "dng":
         cmd.extend(["--dng", str(work.raw_dng)])
-    if stage.operation.ply:
-        cmd.extend(["--ply", str(getattr(work, stage.operation.ply))])
+    if op.ply:
+        cmd.extend(["--ply", str(getattr(work, op.ply))])
     return [*cmd, *stage.flags]
 
 
@@ -65,12 +70,13 @@ def preview(task: Plan) -> None:
     print(f"blender: {task.blender} (available={bool(shutil.which(task.blender))})")
     for stage in task.stages:
         label = "REQUIRE CACHE:" if stage.name in task.skip else "CMD:"
-        print(label, stage.operation.label, subprocess.list2cmdline(command(task, stage, task.paths)))
+        print(label, stage.operation.module, subprocess.list2cmdline(command(task, stage, task.paths)))
 
 
 def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
-    print(f"[{stage.name}] {stage.operation.label}: {subprocess.list2cmdline(cmd)}", flush=True)
-    result = subprocess.run(cmd)
+    print(f"[{stage.name}] {stage.operation.module}: {subprocess.list2cmdline(cmd)}", flush=True)
+    # Resolve -m from the same source tree we hashed, even with a different interpreter.
+    result = subprocess.run(cmd, cwd=None if stage.operation.blender else PACKAGE_DIR.parent)
     if result.returncode:
         raise RuntimeError(f"stage {stage.name} failed with exit code {result.returncode}")
 
@@ -78,7 +84,7 @@ def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
 def _validate_report(stage, folder):
     if not stage.operation.export:
         return
-    if not stage.blender:
+    if not stage.operation.blender:
         glb, report = stage.outputs
         data = json.loads((folder / report).read_bytes())
         if (
@@ -98,10 +104,10 @@ def _validate_report(stage, folder):
         raise RuntimeError(f"{stage.name}: incomplete Blender verification")
 
 
-def _backend(stage, task):
+def _backend(blender, task):
     from importlib.metadata import version
 
-    if stage.blender:
+    if blender:
         exe = shutil.which(task.blender)
         if not exe:
             raise FileNotFoundError(f"Blender executable not found: {task.blender}")
@@ -121,7 +127,7 @@ def _backend(stage, task):
     return {"python": key_for([task.python, runtime]), **packages}
 
 
-def run_plan(task: Plan, executor: Executor) -> dict[str, Any]:
+def run_plan(task: Plan) -> dict[str, Any]:
     """Validate the selected inputs, then run under the artifact writer lock."""
     ap = task.paths
     raw = task.inputs
@@ -138,10 +144,10 @@ def run_plan(task: Plan, executor: Executor) -> dict[str, Any]:
                 check_distinct(p, target)
     state.mkdir(parents=True, exist_ok=True)
     with exclusive(state / "writer.lock"):
-        return _run_locked(task, raw, state, executor)
+        return _run_locked(task, raw, state)
 
 
-def _run_locked(task, raw, state, executor):
+def _run_locked(task, raw, state):
     ap = task.paths
     old_manifest = read_current(ap.root)
     previous = old_manifest.get("stages", {})
@@ -159,8 +165,7 @@ def _run_locked(task, raw, state, executor):
         "stages": records,
     }
     backends = {
-        external: _backend(next(s for s in task.stages if s.blender == external), task)
-        for external in {s.blender for s in task.stages}
+        external: _backend(external, task) for external in {s.operation.blender for s in task.stages}
     }
     dependencies = source_digests(PACKAGE_DIR)
     pending = []
@@ -168,18 +173,19 @@ def _run_locked(task, raw, state, executor):
         for stage in task.stages:
             start = time.perf_counter()
             name = stage.name
+            op = stage.operation
             params = {
                 "stage": name,
-                "revision": stage.revision,
-                "script": digest(PACKAGE_DIR / stage.script),
-                "helpers": dependencies(stage.script),
-                "backend": backends[stage.blender],
+                "revision": op.revision,
+                "script": digest(PACKAGE_DIR / op.script),
+                "helpers": dependencies(op.script),
+                "backend": backends[op.blender],
                 "flags": list(stage.flags),
                 "outputs": stage.outputs,
                 "upstream": {n: [records[n]["key"], records[n]["outputs"]] for n in stage.needs},
             }
-            if stage.operation.source:
-                params["source"] = identity[stage.operation.source]
+            if op.source:
+                params["source"] = identity[op.source]
             key = key_for(params)
             old = previous.get(name, {})
             hit = _can_reuse(task, stage, snapshot, old, key)
@@ -189,11 +195,9 @@ def _run_locked(task, raw, state, executor):
                 print(f"[{name}] verified cache")
             else:
                 if name in task.skip:
-                    raise ValueError(
-                        f"stage {name}: stale or missing cache, rerun without --skip-step{name}"
-                    )
+                    raise ValueError(f"stage {name}: stale or missing cache, rerun without --skip")
                 _prepare_workspace(pending, snapshot, work)
-                executor(stage, command(task, stage, work), work)
+                execute(stage, command(task, stage, work), work)
                 outputs = checked_outputs(work.root, stage.outputs)
                 _validate_report(stage, work.root)
             records[name] = {

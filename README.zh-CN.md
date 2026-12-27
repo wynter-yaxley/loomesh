@@ -75,17 +75,23 @@ artifact/
 
 [架构图与模块命名](docs/architecture.md) · [测试与验收](docs/testing.md)
 
-| 阶段 | 脚本 | 功能说明 |
+`loomesh` 和 `python -m loomesh` 使用同一套参数。更新已有开发安装后执行 `python -m pip install -e .` 以刷新命令。使用 `--check-paths` 列出全部输入和产物路径，使用 `--dry-run` 预览具体命令。两者都不会创建文件。
+
+阶段 ID 用于清单和实验记录。单步模块位于 [applications/stages](src/loomesh/applications/stages/)。例如 `python -m loomesh.applications.stages.prepare_scan --artifact-dir ./artifact` 只投影扫描。Blender 阶段使用预演给出的命令。单步操作不发布工作流快照，请在独立目录中运行。
+
+| 阶段 ID | 模块 | 功能说明 |
 | :--- | :--- | :--- |
-| 1 | `step1_decode_dng.py` | DNG 科学显影（平坦场去暗角、sRGB 还原）与刺绣前景特征提取 |
-| 2 | `step2_ply_features.py` | PLY 局部右手系投影与带通高频高度/法线浮雕特征提取 |
-| 3a | `step3_align_and_map.py` | 全局粗搜（手性 × 360° × 尺度）与多尺度 ECC 单应性精配准 |
-| 3b | `step3_finalize_and_map.py` | 稀疏块 NCC + 强正则 RBF 非刚性微调与全量 PLY 顶点上色写出 |
-| 4 | `step4_render_3d.py` | 无头 Blender Cycles/EEVEE 2×2 四视角彩色 PLY 质检渲染 |
-| 5a | `step5_build_glb_assets.py` | 烘焙超采样颜色图、切线空间针脚法线图、粗糙度图与 UV 网格数据 |
-| 5b | `step5_pack_and_verify_glb.py` | 在 Blender 中组装 PBR 网格、导出 `.glb`/`.blend` 并清空回导核验 |
-| 6a | `step6_flatten_cloth.py` | 加权双调和底布褶皱展平、法向校正与微观针脚高度保留 |
-| 6b | `step6_pack_and_verify_flat_glb.py` | 在 Blender 中导出展平版 `.glb`/`.blend` 并完成回导渲染验证 |
+| 1 | `prepare_photo` | DNG 科学显影（平坦场去暗角、sRGB 还原）与刺绣前景特征提取 |
+| 2 | `prepare_scan` | PLY 局部右手系投影与带通高频高度/法线浮雕特征提取 |
+| 3a | `estimate_global_alignment` | 全局粗搜（手性 × 360° × 尺度）与多尺度 ECC 单应性精配准 |
+| 3b | `refine_and_colorize` | 稀疏块 NCC + 强正则 RBF 非刚性微调与全量 PLY 顶点上色写出 |
+| 4 | `render_scan_preview` | 无头 Blender Cycles/EEVEE 2×2 四视角彩色 PLY 质检渲染 |
+| 5a | `bake_surface_assets` | 烘焙超采样颜色图、切线空间针脚法线图、粗糙度图与 UV 网格数据 |
+| 5b | `export_blender_assets` | 在 Blender 中组装 PBR 网格、导出 `.glb`/`.blend` 并清空回导核验 |
+| 6a | `flatten_surface` | 加权双调和底布褶皱展平、法向校正与微观针脚高度保留 |
+| 6b | `export_blender_assets` | 在 Blender 中导出展平版 `.glb`/`.blend` 并完成回导渲染验证 |
+| display | `prepare_display_textures` | 可选的底布法线去噪与低频光照补偿 |
+| 5c / 6c | `export_web_glb` | 直接用 Python 导出原形或展平 GLB |
 
 ## 展示贴图与免 Blender 导出
 
@@ -103,7 +109,7 @@ loomesh --artifact-dir ./artifact --assets --flatten --glb-backend python --deno
 
 显影保留 float32 线性 sRGB 到 `cache/dng_linear.npy`，每像素 12 字节。PLY 颜色与 albedo 使用 8 位 sRGB。校准状态见 `qa/dng_meta.json`。`cache/alignment_result.npz` 中的 `vertex_valid` 按原始 PLY 顶点排序，值为假时，对应的全零 RGB 仅用于占位。详见[测量与回退规则](docs/engineering.md)和[合成验收范围](docs/testing.md)。
 
-清单已升级为 schema 2。首次运行请去掉跳步参数以重建旧缓存。完整命中时复用原快照。在 `cache/ply_maps.npz` 中核对实测高度时取 `measured_mask & valid_mask`。补洞像素可以参与特征提取，不能作为针脚高度的实测依据。
+清单使用 schema 2。入口迁移后首次运行请去掉跳步参数以重建缓存。之后可用 `--skip 3a 3b` 要求复用两步配准。完整命中时复用原快照。在 `cache/ply_maps.npz` 中核对实测高度时取 `measured_mask & valid_mask`。补洞像素可以参与特征提取，不能作为针脚高度的实测依据。
 `--flatten` 单独使用也会构建必要贴图。用 `--ply` 和 `--dng` 指定原件。
 `--force` 强制重算。显式跳步要求已验证的缓存。当前成功清单位于作品目录的 `.loomesh/current.json`，快照与私有数据均不要提交。
 

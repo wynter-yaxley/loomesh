@@ -1,14 +1,10 @@
 """Derive optional display maps without editing baked textures or scientific outputs."""
 
 import argparse
-import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.display import denoise_cloth_normals, estimate_illumination_gain, relight

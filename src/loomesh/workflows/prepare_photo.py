@@ -1,4 +1,4 @@
-"""Step 1: Decode DNG and prepare the image features used by registration."""
+"""Decode DNG and prepare the image features used by registration."""
 
 from __future__ import annotations
 

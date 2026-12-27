@@ -1,4 +1,4 @@
-"""Step 2: Prepare the scan frame, relief maps and projection diagnostics."""
+"""Prepare the scan frame, relief maps and projection diagnostics."""
 
 import time
 from pathlib import Path

@@ -14,6 +14,10 @@ from typing import Any
 
 import numpy as np
 
+# Blender executes --python by filename, outside the installed package.
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
 from loomesh.applications.cycles import select_device
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.validation import verify_import
@@ -23,14 +27,11 @@ bpy: Any
 Vector: Any
 
 
-def _parse_args(flat: bool) -> argparse.Namespace:
+def _parse_args() -> argparse.Namespace:
     argv = sys.argv
     argv = argv[argv.index("--") + 1 :] if "--" in argv else []
-    p = argparse.ArgumentParser(
-        description="Pack flattened PBR mesh"
-        if flat
-        else "Pack PBR mesh to GLB/.blend and verify in Blender"
-    )
+    p = argparse.ArgumentParser(description="Export and verify a PBR mesh in Blender")
+    p.add_argument("--flat", action="store_true", help="Use the flattened mesh and normal map")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
     add_display_options(p)
@@ -385,12 +386,13 @@ def _inspect_imported_scene() -> dict:
     return info
 
 
-def pack_assets(*, flat: bool) -> None:
+def main() -> None:
     """Run inside Blender. The raw and flattened variants share one exporter."""
     global bpy, Vector
     bpy = import_module("bpy")
     Vector = import_module("mathutils").Vector
-    args = _parse_args(flat)
+    args = _parse_args()
+    flat = args.flat
     ap = ArtifactPaths(args.artifact_dir, ply_path=args.ply)
     ap.ensure_dirs()
     glb = ap.flattened_glb if flat else ap.glb
@@ -571,3 +573,7 @@ def _write_sheet(panels, verify_info, flat, render_path):
     out_img.file_format = "PNG"
     out_img.save()
     bpy.data.images.remove(out_img)
+
+
+if __name__ == "__main__":
+    main()

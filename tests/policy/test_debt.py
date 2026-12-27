@@ -38,4 +38,4 @@ def test_structure_metrics():
     with pytest.raises(ValueError, match="untyped"):
         metrics("src/loomesh/core.py", program, {})
     with pytest.raises(ValueError, match="untyped"):
-        metrics("src/loomesh/step1_decode_dng.py", "def main(): pass", {})
+        metrics("src/loomesh/applications/stages/prepare_photo.py", "def main(): pass", {})

@@ -11,7 +11,8 @@ from loomesh.applications.options import (
     add_rbf_options,
 )
 from loomesh.core.contracts import PipelineConfig
-from loomesh.pipeline import Plan, plan, run
+from loomesh.pipeline import plan, run
+from loomesh.workflows.fusion import Plan
 
 
 def parser() -> argparse.ArgumentParser:
@@ -38,23 +39,27 @@ def parser() -> argparse.ArgumentParser:
         "--engine",
         default=PipelineConfig.engine,
         choices=["CYCLES", "BLENDER_EEVEE"],
-        help="Step 4 renderer",
+        help="Scan preview renderer",
     )
     p.add_argument(
-        "--samples", type=int, default=PipelineConfig.samples, help="Step 4 samples per panel"
+        "--samples", type=int, default=PipelineConfig.samples, help="Scan preview samples per panel"
     )
     p.add_argument(
         "--decimate-ratio",
         type=float,
         default=PipelineConfig.decimate_ratio,
-        help="Step 4 decimation (0,1]",
+        help="Scan preview decimation (0,1]",
     )
-    for stage in ("1", "2", "3", "3a", "3b"):
-        p.add_argument("--skip-step" + stage, action="store_true", help="Require a verified cache hit")
-    p.add_argument("--force", action="store_true", help="Recompute non-skipped stages")
     p.add_argument(
-        "--dry-run", "--check-paths", action="store_true", help="Show commands without writing files"
+        "--skip",
+        nargs="+",
+        choices=("1", "2", "3a", "3b"),
+        default=(),
+        help="Require verified cache hits for these stage IDs",
     )
+    p.add_argument("--force", action="store_true", help="Recompute non-skipped stages")
+    p.add_argument("--dry-run", action="store_true", help="Show commands without writing files")
+    p.add_argument("--check-paths", action="store_true", help="List all artifact paths without running")
     return p
 
 
@@ -65,16 +70,13 @@ def from_args(args: argparse.Namespace) -> Plan:
     targets = ["colored_ply"] + [k for k in ("render", "assets", "flatten") if getattr(args, k)]
     if args.flatten_ply:
         targets.append("flattened_ply")
-    skip = {s for s in ("1", "2", "3a", "3b") if getattr(args, "skip_step" + s)}
-    if args.skip_step3:
-        skip.update(("3a", "3b"))
     return plan(
         args.artifact_dir,
         ply=args.ply,
         dng=args.dng,
         targets=targets,
         config=config,
-        skip=skip,
+        skip=args.skip,
         force=args.force,
         python=args.python,
         blender=args.blender,
@@ -85,7 +87,15 @@ def main(argv: list[str] | None = None) -> None:
     p = parser()
     args = p.parse_args(argv)
     try:
-        result = run(from_args(args), dry_run=args.dry_run)
+        task = from_args(args)
+        if args.check_paths:
+            print(f"stem: {task.paths.stem}")
+            for name, path in vars(task.paths).items():
+                if isinstance(path, Path):
+                    print(f"{name}: {path} (exists={path.exists()})")
+            if not args.dry_run:
+                return
+        result = run(task, dry_run=args.dry_run)
     except (OSError, ValueError, RuntimeError) as error:
         p.error(str(error))
     if result:

@@ -51,7 +51,7 @@ def accuracy(ap: ArtifactPaths, points: int) -> dict:
 
 
 def _run(root, log, points, cached):
-    cmd = [sys.executable, "-I", "-m", "loomesh.run_pipeline", "--artifact-dir", str(root), *FLAGS]
+    cmd = [sys.executable, "-I", "-m", "loomesh", "--artifact-dir", str(root), *FLAGS]
     result = profile(cmd, root, log)
     stages = read_current(root)["stages"]
     if set(stages) != STAGES or any(stage["cached"] is not cached for stage in stages.values()):

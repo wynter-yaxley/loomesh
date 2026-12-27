@@ -1,11 +1,7 @@
-"""Compatibility entry point for scientific cloth flattening and optional assets."""
+"""Flatten the cloth and optionally build display assets."""
 
 import argparse
-import sys
 from pathlib import Path
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loomesh.applications.options import add_flatten_options
 from loomesh.core.contracts import PipelineConfig
@@ -14,9 +10,7 @@ from loomesh.workflows.paths import ArtifactPaths
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(
-        description="Step 6a: Flatten macro cloth wrinkles and build flat PBR assets"
-    )
+    p = argparse.ArgumentParser(description="Flatten macro cloth wrinkles and build flat PBR assets")
     p.add_argument("--artifact-dir", type=Path, default=None, help="Artifact root directory")
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
     p.add_argument("--ply-only", action="store_true", help="Skip mesh and texture construction")

@@ -27,10 +27,6 @@ def resolve_blender() -> str:
     return shutil.which("blender") or "blender"
 
 
-DEFAULT_ARTIFACT_DIR = Path.cwd() / "artifact"
-DEFAULT_BLENDER = Path(resolve_blender())
-
-
 class ArtifactPaths:
     """Standard directory layout for one LooMesh artifact."""
 

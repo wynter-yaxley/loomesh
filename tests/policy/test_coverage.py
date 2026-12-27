@@ -1,6 +1,14 @@
 import pytest
 
-from tools.coverage_gate import STAGES, checked_hits, diff_lines, stage_coverage
+from loomesh.workflows.fusion import OPERATIONS
+from tools.coverage_gate import (
+    BLENDER_EXPORT,
+    BLENDER_PREVIEW,
+    STAGES,
+    checked_hits,
+    diff_lines,
+    stage_coverage,
+)
 
 
 def test_coverage_gate():
@@ -20,10 +28,12 @@ def test_coverage_gate():
     changes[path].add(11)
     with pytest.raises(ValueError, match="90%"):
         checked_hits(files, changes, set())
-    assert {"step3_align_and_map.py", "step3_finalize_and_map.py"} <= set(STAGES)
-    assert {"step_display.py", "step_portable.py"} <= set(STAGES)
+    assert set(STAGES) == {"src/loomesh/" + op.script for op in OPERATIONS.values() if not op.blender}
+    assert {BLENDER_EXPORT, BLENDER_PREVIEW} == {
+        "src/loomesh/" + op.script for op in OPERATIONS.values() if op.blender
+    }
     data = {
-        "src/loomesh/" + n: {
+        n: {
             "functions": {"main": {"executed_lines": [18]}},
             "summary": {"covered_lines": 25, "num_statements": 100},
         }

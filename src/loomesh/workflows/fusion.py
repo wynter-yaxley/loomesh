@@ -12,45 +12,41 @@ from loomesh.workflows.paths import ArtifactPaths
 
 
 class Operation(NamedTuple):
-    label: str
-    script: str
+    module: str
     revision: int = 1
     source: str = ""
     blender: bool = False
     ply: str = "raw_ply"
     export: bool = False
 
+    @property
+    def script(self) -> str:
+        return f"applications/stages/{self.module}.py"
 
-# Stage IDs remain stable in caches, standalone commands and historical evidence.
+
+# IDs identify scientific records. Each backend shares one exporter for both geometries.
 OPERATIONS = {
-    "1": Operation("prepare_photo", "step1_decode_dng.py", 3, source="dng", ply=""),
-    "2": Operation("prepare_scan", "step2_ply_features.py", 2, source="ply"),
-    "3a": Operation("estimate_global_alignment", "step3_align_and_map.py", 6, ply=""),
-    "3b": Operation("refine_and_colorize", "step3_finalize_and_map.py", 4),
-    "4": Operation("render_scan_preview", "step4_render_3d.py", 4, blender=True, ply="colored_ply"),
-    "5a": Operation("bake_surface_assets", "step5_build_glb_assets.py", 4),
-    "6a": Operation("flatten_surface", "step6_flatten_cloth.py", 4),
-    "display": Operation("prepare_display_textures", "step_display.py"),
-    "5b": Operation(
-        "export_blender_assets", "step5_pack_and_verify_glb.py", 4, blender=True, export=True
-    ),
-    "6b": Operation(
-        "export_flat_blender_assets", "step6_pack_and_verify_flat_glb.py", 4, blender=True, export=True
-    ),
-    "5c": Operation("export_web_glb", "step_portable.py", export=True),
-    "6c": Operation("export_flat_web_glb", "step_portable.py", export=True),
+    "1": Operation("prepare_photo", 3, source="dng", ply=""),
+    "2": Operation("prepare_scan", 2, source="ply"),
+    "3a": Operation("estimate_global_alignment", 6, ply=""),
+    "3b": Operation("refine_and_colorize", 4),
+    "4": Operation("render_scan_preview", 4, blender=True, ply="colored_ply"),
+    "5a": Operation("bake_surface_assets", 4),
+    "6a": Operation("flatten_surface", 4),
+    "display": Operation("prepare_display_textures"),
+    "5b": Operation("export_blender_assets", 4, blender=True, export=True),
+    "6b": Operation("export_blender_assets", 4, blender=True, export=True),
+    "5c": Operation("export_web_glb", export=True),
+    "6c": Operation("export_web_glb", export=True),
 }
 
 
 @dataclass(frozen=True)
 class Stage:
     name: str
-    script: str
     needs: tuple[str, ...]
     outputs: tuple[str, ...]
     flags: tuple[str, ...] = ()
-    blender: bool = False
-    revision: int = 1
 
     @property
     def operation(self) -> Operation:
@@ -87,10 +83,7 @@ def plan_fusion(
 
     def add(name, needs, outputs, flags=()):
         names = tuple(getattr(ap, k).relative_to(ap.root).as_posix() for k in outputs.split())
-        op = OPERATIONS[name]
-        stages.append(
-            Stage(name, op.script, tuple(needs.split()), names, tuple(flags), op.blender, op.revision)
-        )
+        stages.append(Stage(name, tuple(needs.split()), names, tuple(flags)))
 
     add("1", "", "dng_srgb dng_linear dng_feat dng_meta dng_feat_vis")
     add(
@@ -193,10 +186,10 @@ def _display_stage(add, cfg, wanted, flags):
 
 def _pack(add, cfg, flat, flags):
     needs = ("5a 6a" if flat else "5a") + (" display" if flags else "")
+    if flat:
+        flags = [*flags, "--flat"]
     if cfg.glb_backend == "python":
         opts = [*flags, "--web-max-texture", str(cfg.web_max_texture)]
-        if flat:
-            opts.append("--flat")
         outputs = "web_flat_glb web_flat_report" if flat else "web_glb web_report"
         add("6c" if flat else "5c", needs, outputs, opts)
     elif flat:

@@ -4,14 +4,15 @@
 
 ## 按职责找代码
 
-下图箭头表示调用或导入方向。单步脚本在子进程中执行，虚线表示启动进程。
+下图箭头表示调用或导入方向。单步模块在子进程中执行，虚线表示启动进程。
 
 ```mermaid
 flowchart TB
   user["使用者 · Python / 终端"]
   subgraph A["Applications · 接收请求，接入外部程序"]
-    cli["命令与参数<br/>cli · options"]
-    blender["Blender 打包、回导与渲染<br/>blender · render_scan · cycles"]
+    cli["终端入口 · loomesh / python -m loomesh<br/>cli · options"]
+    launch["独立阶段 · stages"]
+    blender["Blender 打包、回导与渲染<br/>export_blender_assets · render_scan_preview · cycles"]
   end
   api["公开 API · plan / run"]
   subgraph W["Workflows · 安排工作，核对结果"]
@@ -22,7 +23,6 @@ flowchart TB
     run --> plan
     run --> cache
   end
-  launch["单步入口 · step*.py"]
   subgraph C["Core · 对数据做计算"]
     source["照片显影与扫描投影<br/>imaging · scan"]
     align["寻找对应位置<br/>registration"]
@@ -36,6 +36,7 @@ flowchart TB
   api --> run
   run -.-> launch
   launch --> tasks
+  launch --> asset
   launch --> blender
   tasks --> source
   tasks --> align
@@ -89,7 +90,8 @@ flowchart LR
 | 类别 | 命名规则 |
 |---|---|
 | Python 文件与包 | 小写 ASCII、数字和单下划线。模块以字母起始，保留 `__init__.py` 等约定名。新实现归入三层目录 |
-| 根目录旧接口 | `loomesh.plan`、`run`、单步命令与原模块的公开导入保留。测试与工具直接引用定义所在模块。脚本内部别名与常量不属于 API。步骤编号只出现在兼容入口、清单和诊断，不新增编号脚本 |
+| 包根 | `__init__.py` 导出 plan、run、PipelineConfig、ArtifactPaths 和版本。`pipeline.py` 提供 plan 和 run。`__main__.py` 与控制台命令共用 [CLI](../src/loomesh/applications/cli.py) |
+| 单步命令 | [applications/stages](../src/loomesh/applications/stages/) 下用动作和对象命名。八个 Python 模块用 `python -m` 启动，两个 Blender 模块用 `--python` 启动。两个后端各自用 `--flat` 选择展平网格。清单和实验记录沿用阶段 ID |
 | 测试与工具 | `tests/<suite>/test_<topic>.py`，允许 conftest、support、fixtures 与 Blender 探针。工具按职责命名 |
 | 文档与测试目录 | `docs/<topic-name>.md` 和 `docs/test-catalog.json`。仓库根目录保留双语 README、LICENSE、CHANGELOG.md、CONTRIBUTING.md 等标准文件 |
 

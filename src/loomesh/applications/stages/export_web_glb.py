@@ -2,13 +2,9 @@
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loomesh.applications.options import add_display_options, add_texture_limit
 from loomesh.core.assets.gltf import write_glb

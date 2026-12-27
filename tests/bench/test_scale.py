@@ -25,7 +25,7 @@ def _cli(root, spacing):
         sys.executable,
         "-I",
         "-m",
-        "loomesh.run_pipeline",
+        "loomesh",
         "--artifact-dir",
         str(root),
         "--flatten-ply",

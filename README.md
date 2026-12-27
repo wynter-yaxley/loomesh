@@ -75,17 +75,23 @@ artifact/
 
 [Architecture and module map](docs/architecture.md) · [Validation](docs/testing.md)
 
-| Step | Script | Description |
+`loomesh` and `python -m loomesh` share one CLI. After updating an editable checkout, run `python -m pip install -e .` to refresh the console command. Use `--check-paths` to list all input and output paths or `--dry-run` to preview commands. Neither writes files.
+
+Stage IDs identify manifest and experiment records. To run a single [stage](src/loomesh/applications/stages/), try `python -m loomesh.applications.stages.prepare_scan --artifact-dir ./artifact`. For Blender, use the command printed by the dry run. Run individual stages in a separate directory because they do not publish workflow snapshots.
+
+| Stage ID | Module | Description |
 | :--- | :--- | :--- |
-| 1 | `step1_decode_dng.py` | Decode DNG to flat-field sRGB and extract embroidery feature map |
-| 2 | `step2_ply_features.py` | Project PLY scan to local frame and compute band-pass height/normal relief |
-| 3a | `step3_align_and_map.py` | Global coarse search (flip × 360° × scale) and multi-scale ECC homography refinement |
-| 3b | `step3_finalize_and_map.py` | Sparse-block NCC + strongly regularized RBF warp and full-resolution PLY color mapping |
-| 4 | `step4_render_3d.py` | Headless Blender Cycles/EEVEE 2×2 QA render of the colored PLY |
-| 5a | `step5_build_glb_assets.py` | Bake supersampled albedo, tangent normal, roughness maps, and mesh data |
-| 5b | `step5_pack_and_verify_glb.py` | Build PBR mesh in Blender, export `.glb` / `.blend`, and re-import QA check |
-| 6a | `step6_flatten_cloth.py` | Weighted biharmonic cloth flattening with stitch relief preservation |
-| 6b | `step6_pack_and_verify_flat_glb.py` | Export and verify flattened `.glb` / `.blend` in Blender |
+| 1 | `prepare_photo` | Decode DNG to flat-field sRGB and extract embroidery feature map |
+| 2 | `prepare_scan` | Project PLY scan to local frame and compute band-pass height/normal relief |
+| 3a | `estimate_global_alignment` | Global coarse search (flip × 360° × scale) and multi-scale ECC homography refinement |
+| 3b | `refine_and_colorize` | Sparse-block NCC + strongly regularized RBF warp and full-resolution PLY color mapping |
+| 4 | `render_scan_preview` | Headless Blender Cycles/EEVEE 2×2 QA render of the colored PLY |
+| 5a | `bake_surface_assets` | Bake supersampled albedo, tangent normal, roughness maps, and mesh data |
+| 5b | `export_blender_assets` | Build PBR mesh in Blender, export `.glb` / `.blend`, and re-import QA check |
+| 6a | `flatten_surface` | Weighted biharmonic cloth flattening with stitch relief preservation |
+| 6b | `export_blender_assets` | Export and verify flattened `.glb` / `.blend` in Blender |
+| display | `prepare_display_textures` | Optionally denoise cloth normals and compensate for low-frequency illumination |
+| 5c / 6c | `export_web_glb` | Export the original or flattened GLB in Python |
 
 ## Display textures and Blender-free export
 
@@ -103,7 +109,7 @@ Use `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` for a research PL
 
 The decoder saves linear sRGB as float32 in `cache/dng_linear.npy` (12 bytes per pixel). PLY colors and albedo use 8-bit sRGB. Check `qa/dng_meta.json` for calibration status. In `cache/alignment_result.npz`, `vertex_valid` follows the original PLY vertex order. A false value means the zero RGB triplet is a placeholder. See the [measurement and fallback rules](docs/engineering.md) and [synthetic validation scope](docs/testing.md).
 
-Run once without skip flags to rebuild older caches under manifest schema 2. A full verified hit reuses the original snapshot. When evaluating heights from `cache/ply_maps.npz`, use `measured_mask & valid_mask`. Interpolated cells can support feature extraction but cannot establish a measured stitch height.
+After the module migration, run once without `--skip` to rebuild cached stages under manifest schema 2. Later, `--skip 3a 3b` requires verified cache hits for both alignment stages. A full verified hit reuses the original snapshot. When evaluating heights from `cache/ply_maps.npz`, use `measured_mask & valid_mask`. Interpolated cells can support feature extraction but cannot establish a measured stitch height.
 `--flatten` builds its required textures even without `--assets`. Set `--ply` and `--dng` for explicit sources.
 Use `--force` to recompute. A skipped stage requires verified upstream data and outputs.
 The last successful run is recorded in `.loomesh/current.json` inside the artifact. Keep the private snapshots out of Git.
@@ -116,9 +122,9 @@ The last successful run is recorded in `.loomesh/current.json` inside the artifa
 | `--rbf-smoothing` | `400.0` | RBF smoothing coefficient |
 | `--rbf-max-mm` | `3.0` | Local displacement limit in mm |
 | `--lam2-sweep` | `()` | Additional coefficients for comparison |
-| `--engine` | `CYCLES` | Step 4 renderer |
-| `--samples` | `24` | Step 4 samples per panel |
-| `--decimate-ratio` | `1.0` | Step 4 ratio in (0, 1] |
+| `--engine` | `CYCLES` | Scan preview renderer |
+| `--samples` | `24` | Scan preview samples per panel |
+| `--decimate-ratio` | `1.0` | Scan preview ratio in (0, 1] |
 | `--denoise-cloth` | `False` | Smooth cloth normals outside the stitch guard band |
 | `--deshadow` | `False` | Save the gain field and derive a corrected display albedo |
 | `--glb-backend` | `blender` | Use python to export GLB without Blender |

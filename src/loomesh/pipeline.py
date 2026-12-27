@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
 from loomesh.core.contracts import PipelineConfig
-from loomesh.workflows.fusion import Plan as Plan
-from loomesh.workflows.fusion import Stage as Stage
-from loomesh.workflows.fusion import plan_fusion
+from loomesh.workflows.fusion import Plan, plan_fusion
 from loomesh.workflows.paths import ArtifactPaths, resolve_blender
-from loomesh.workflows.runner import command as command
-from loomesh.workflows.runner import execute as execute
-from loomesh.workflows.runner import preview as preview
-from loomesh.workflows.runner import run_plan
+from loomesh.workflows.runner import preview, run_plan
 
 
 def plan(
@@ -34,11 +30,13 @@ def plan(
     ap = ArtifactPaths(artifact_dir, ply, dng)
     cfg = config or PipelineConfig()
     stages = plan_fusion(ap, cfg, targets, skip)
-    return Plan(ap, cfg, stages, frozenset(skip), str(python), str(blender or resolve_blender()), force)
+    # Python stages run from the package parent. Keep relative venv paths and their symlinks.
+    interpreter = os.path.abspath(python) if os.path.dirname(python) else str(python)
+    return Plan(ap, cfg, stages, frozenset(skip), interpreter, str(blender or resolve_blender()), force)
 
 
 def run(task: Plan, *, dry_run: bool = False) -> dict[str, Any] | None:
     """Run a scan fusion plan and publish only a verified snapshot."""
     if dry_run:
         return preview(task)
-    return run_plan(task, execute)
+    return run_plan(task)

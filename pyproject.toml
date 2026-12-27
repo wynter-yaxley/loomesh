@@ -43,7 +43,7 @@ dev = [
 ai = ["torch>=2.0"]
 
 [project.scripts]
-loomesh = "loomesh.cli:main"
+loomesh = "loomesh.applications.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/wynter-yaxley/loomesh"

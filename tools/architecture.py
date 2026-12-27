@@ -8,38 +8,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/loomesh"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
-ENTRY_POINTS = {
-    "step1_decode_dng",
-    "step2_ply_features",
-    "step3_align_and_map",
-    "step3_finalize_and_map",
-    "step4_render_3d",
-    "step5_build_glb_assets",
-    "step5_pack_and_verify_glb",
-    "step6_flatten_cloth",
-    "step6_pack_and_verify_flat_glb",
-    "step_display",
-    "step_portable",
-}
-PUBLIC_ROOT = {
-    "__init__",
-    "cli",
-    "pipeline",
-    "run_pipeline",
-    "paths",
-    "contracts",
-    "geometry",
-    "io_ply",
-    "warp",
-    "manifest",
-    "options",
-    "asset_checks",
-    "display",
-    "portable",
-    "radiometry",
-    "registration",
-    "surface",
-}
+PUBLIC_ROOT = {"__init__", "__main__", "pipeline"}
 FOUNDATIONS = {"core.contracts", "core.files", "core.geometry", "core.filters", "core.io_ply"}
 LAYERS = {"core": 0, "workflows": 1, "applications": 2}
 TEXT_FILES = {
@@ -80,7 +49,7 @@ def _python_name(path):
     if any(_placeholder(part) for part in (*path.parts[:-1], path.stem)):
         return False
     if path.parent.as_posix() == "src/loomesh":
-        return path.stem in PUBLIC_ROOT | ENTRY_POINTS
+        return path.stem in PUBLIC_ROOT
     if re.match(r"step_?\d", path.stem):
         return False
     return path.parts[:2] != ("src", "loomesh") or path.parts[2] in LAYERS
@@ -142,7 +111,7 @@ def _check_import(name, module):
     base = module.split(".")[0]
     if base in {"tools", "tests"}:
         raise ValueError(f"{name} imports {module}")
-    if layer in {"core", "geometry", "warp", "io_ply", "contracts", "paths"} and base in {
+    if layer == "core" and base in {
         "bpy",
         "torch",
         "subprocess",
@@ -157,17 +126,14 @@ def _check_edge(name, dep):
     origin, target = name.split(".")[0], dep.split(".")[0]
     if name in FOUNDATIONS and dep not in FOUNDATIONS:
         raise ValueError(f"foundation {name} imports {dep}")
-    if dep in ENTRY_POINTS:
+    if dep == "__main__" or dep.startswith("applications.stages."):
         raise ValueError(f"entry point {name} imports {dep}")
     if origin in LAYERS:
-        if target == "pipeline" and origin == "applications":
+        if target == "pipeline" and name == "applications.cli":
             return
         if LAYERS.get(target, 3) > LAYERS[origin]:
             raise ValueError(f"{name} imports higher-level {dep}")
-    elif origin not in ENTRY_POINTS | {"cli", "run_pipeline", "options"} and target in {
-        "cli",
-        "applications",
-    }:
+    elif name != "__main__" and target == "applications":
         raise ValueError(f"{name} imports higher-level {dep}")
 
 

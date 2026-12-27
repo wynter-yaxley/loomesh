@@ -13,9 +13,10 @@ import pytest
 
 from loomesh import pipeline
 from loomesh.core.assets.gltf import write_glb
+from loomesh.workflows import runner
 from tests.blender.support import check_coverage, instrument
 from tools.asset_fixture import make_assets
-from tools.coverage_gate import BLENDER_EXPORT, BLENDER_STEPS
+from tools.coverage_gate import BLENDER_EXPORT
 from tools.gltf import read_glb, validate_format, verify_mesh
 
 
@@ -25,13 +26,13 @@ def assets(tmp_path_factory):
     task = pipeline.plan(ap.root, targets=["assets", "flatten"])
     for stage in task.stages:
         if stage.name in {"5b", "6b"}:
-            cmd = pipeline.command(task, stage, ap)
-            pipeline.execute(stage, instrument(cmd, ap.root, BLENDER_EXPORT, BLENDER_STEPS[1:]), ap)
+            cmd = runner.command(task, stage, ap)
+            runner.execute(stage, instrument(cmd, ap.root, BLENDER_EXPORT), ap)
             report = json.loads((ap.root / stage.outputs[2]).read_bytes())
             assert report["verify_info"]["faces"] > 0
             sheet = cv2.imread(str(ap.root / stage.outputs[3]))
             assert sheet is not None and sheet.std() > 10
-    check_coverage(ap.root, BLENDER_EXPORT, BLENDER_STEPS[1:])
+    check_coverage(ap.root, BLENDER_EXPORT)
     return ap
 
 

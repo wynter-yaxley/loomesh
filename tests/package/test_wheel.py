@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import venv
+import zipfile
 from importlib.metadata import version
 
 import numpy as np
@@ -43,6 +44,12 @@ def test_sdist_wheel_install(installs):
 def verify_install(tmp_path):
     (wheel,) = tmp_path.glob("*.whl")
     check_public(wheel)
+    # A stale build tree can put deleted modules back into a wheel.
+    with zipfile.ZipFile(wheel) as archive:
+        modules = {n for n in archive.namelist() if n.endswith(".py")}
+    assert modules == {
+        p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src/loomesh").rglob("*.py")
+    }
     env = tmp_path / "测试 wheel env"
     venv.EnvBuilder(with_pip=False).create(env)
     scripts = env / ("Scripts" if os.name == "nt" else "bin")
@@ -63,6 +70,7 @@ assert loomesh.__version__ == '{version("loomesh")}'
 """
     program += "import numpy, scipy, cv2, PIL, matplotlib, rawpy, loomesh.core.registration.mapping"
     subprocess.run([py, "-I", "-c", program], cwd=tmp_path, check=True)
+    subprocess.run([py, "-I", "-m", "loomesh", "--check-paths"], cwd=tmp_path, check=True)
     for flags in [["--help"], ["--dry-run", "--assets", "--render", "--flatten"]]:
         subprocess.run([cli, *flags], cwd=tmp_path, check=True)
     assert not (tmp_path / "artifact").exists()

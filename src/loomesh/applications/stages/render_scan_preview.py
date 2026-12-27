@@ -14,6 +14,10 @@ from typing import Any
 
 import numpy as np
 
+# Blender executes --python by filename, outside the installed package.
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
 from loomesh.applications.cycles import select_device
 from loomesh.core.assets.views import chroma_selection, detail_centers, relief_points
 from loomesh.workflows.paths import ArtifactPaths
@@ -522,12 +526,15 @@ def _camera_shots(targets, aspect):
     ]
 
 
-def render_scan_preview() -> None:
+def _load_blender() -> None:
     global bpy, Matrix, Vector
     bpy = import_module("bpy")
     mathutils = import_module("mathutils")
     Matrix, Vector = mathutils.Matrix, mathutils.Vector
 
+
+def main() -> None:
+    _load_blender()
     t_total = time.perf_counter()
     args = parse_args()
     ap = ArtifactPaths(args.artifact_dir)
@@ -568,3 +575,7 @@ def render_scan_preview() -> None:
         print(f"[stitch] {out_path} ({pw * 2}x{ph * 2}) ({time.perf_counter() - t_s:.2f}s)")
 
     print(f"TOTAL_ELAPSED: {time.perf_counter() - t_total:.2f}s")
+
+
+if __name__ == "__main__":
+    main()

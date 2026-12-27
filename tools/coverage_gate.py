@@ -6,22 +6,13 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BLENDER_EXPORT = "src/loomesh/applications/blender.py"
-BLENDER_PREVIEW = "src/loomesh/applications/render_scan.py"
-BLENDER_STEPS = (
-    "step4_render_3d.py",
-    "step5_pack_and_verify_glb.py",
-    "step6_pack_and_verify_flat_glb.py",
-)
-STAGES = (
-    "step1_decode_dng.py",
-    "step2_ply_features.py",
-    "step3_align_and_map.py",
-    "step3_finalize_and_map.py",
-    "step5_build_glb_assets.py",
-    "step6_flatten_cloth.py",
-    "step_display.py",
-    "step_portable.py",
+STAGE_DIR = "src/loomesh/applications/stages"
+BLENDER_EXPORT = f"{STAGE_DIR}/export_blender_assets.py"
+BLENDER_PREVIEW = f"{STAGE_DIR}/render_scan_preview.py"
+STAGES = sorted(
+    path.relative_to(ROOT).as_posix()
+    for path in (ROOT / STAGE_DIR).glob("*.py")
+    if path.stem not in {"__init__", "export_blender_assets", "render_scan_preview"}
 )
 
 
@@ -58,7 +49,7 @@ def checked_hits(files, changes, added):
 
 def stage_coverage(files, stages=STAGES):
     for name in stages:
-        data = files["src/loomesh/" + name]
+        data = files[name]
         summary = data["summary"]
         if (
             summary["covered_lines"] < 0.25 * summary["num_statements"]
@@ -86,7 +77,7 @@ def measure(base):
         changes = diff_lines(diff("-U0", "--diff-filter=AM"))
         added = set(diff("--name-only", "--diff-filter=A").splitlines())
     # These files are measured by Blender's embedded interpreter and gated there.
-    for path in (BLENDER_EXPORT, BLENDER_PREVIEW, *("src/loomesh/" + name for name in BLENDER_STEPS)):
+    for path in (BLENDER_EXPORT, BLENDER_PREVIEW):
         changes.pop(path, None)
     hit, total = checked_hits(files, changes, added)
     summary = report["totals"]

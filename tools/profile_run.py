@@ -27,6 +27,15 @@ def used_bytes(folder):
     return size
 
 
+def _stage_name(cmd):
+    for arg in cmd:
+        if arg.startswith("loomesh.applications.stages."):
+            return arg.rsplit(".", 1)[-1]
+        if arg.endswith(".py") and Path(arg).parent.name == "stages":
+            return Path(arg).stem
+    return None
+
+
 def _sample(proc):
     rss = 0
     stage = "driver"
@@ -37,10 +46,7 @@ def _sample(proc):
     for child in [proc, *children]:
         with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
             rss += child.memory_info().rss
-            for arg in child.cmdline():
-                script = Path(arg).name
-                if script.startswith("step") and script.endswith(".py"):
-                    stage = script.removesuffix(".py")
+            stage = _stage_name(child.cmdline()) or stage
     return stage, rss
 
 
