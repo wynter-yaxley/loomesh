@@ -104,3 +104,37 @@ def test_invalid_fit_support():
     ):
         with pytest.raises(ValueError):
             next(iter_cloth_surface_fits(a, mask, spacing, (lam,), step_px=step))
+
+
+def test_analytic_cloth_edges_and_interior():
+    from loomesh.core.contracts import PipelineConfig
+    from loomesh.core.scan import estimate_scan_frame, rasterize_scan
+    from loomesh.core.surface.flattening import flatten_vertices
+    from loomesh.workflows.aligned_scan import AlignedScan
+    from loomesh.workflows.flatten_cloth import _fit_cloth
+
+    for width in (241, 245, 248):
+        y, x = np.indices((201, width))
+        vertices = np.zeros(x.size, dtype=[(k, "f8") for k in ("x", "y", "z", "nx", "ny", "nz")])
+        vertices["x"] = (x.ravel() - (width - 1) / 2) * 0.15
+        vertices["y"] = (y.ravel() - 100) * 0.15
+        freq = 2 * np.pi / 50
+        vertices["z"] = 1.7 * np.cos(vertices["x"] * freq)
+        slope = 1.7 * freq * np.sin(vertices["x"] * freq)
+        vertices["nz"] = 1 / np.hypot(slope, 1)
+        vertices["nx"] = slope * vertices["nz"]
+        f = estimate_scan_frame(vertices, 0.15)
+        grid = rasterize_scan(vertices, f)
+        frame = {**vars(f), "mm_per_px": 0.15}
+        valid = grid.valid_mask
+        zero = np.zeros(f.shape, "f4")
+        scan = AlignedScan(
+            frame, grid.height_mm, valid, valid, np.eye(3), zero, valid, grid.measured_mask & valid
+        )
+        fit = _fit_cloth(scan, zero, PipelineConfig())
+        flat, _ = flatten_vertices(vertices, frame, fit.field)
+        residual = np.abs(flat["z"].reshape(x.shape) - f.origin[2])
+        edge = (x < 12) | (x >= width - 12)
+        errors = residual[edge].max(), residual[~edge].max(), np.sqrt(np.mean(residual**2))
+        print("cloth width, edge max, interior max, RMS (mm)", width, *errors)
+        assert errors[0] < 0.08 and errors[1] < 0.03 and errors[2] < 0.015

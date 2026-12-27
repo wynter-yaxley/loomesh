@@ -24,7 +24,7 @@ def _sign_checks(scan, texture, high, mesh, height_flat):
     H_p, W_p = height_flat.shape
     tx, ty = texture.x, texture.y
     N_high = high.vectors
-    chk_m = scan.inner & texture.valid & (scan.response > 0.35)
+    chk_m = scan.inner & scan.observed & texture.valid & (scan.response > 0.35)
     if chk_m.sum() < 3:
         raise ValueError("insufficient normal verification support")
     neg_dh_du = -(np.gradient(height_flat, axis=1) / mm_per_px)
@@ -66,8 +66,8 @@ def _sign_checks(scan, texture, high, mesh, height_flat):
 def _flat_normals(ap, scan, high, mesh, height_flat):
     texture = bake_tangent_normals(mesh.grid_normals, high, scan.valid, scan.inner)
     checks = _sign_checks(scan, texture, high, mesh, height_flat)
-    cloth = scan.inner & scan.photo_valid & texture.valid & (scan.response < 0.05)
-    embroidery = scan.inner & texture.valid & (scan.response > 0.55)
+    cloth = scan.inner & scan.observed & texture.valid & (scan.response < 0.05)
+    embroidery = scan.inner & scan.observed & texture.valid & (scan.response > 0.55)
     if not cloth.any() or not embroidery.any():
         raise ValueError("insufficient cloth or embroidery normal samples")
     write_texture(ap.normal_flat_png, texture.rgb)
@@ -88,8 +88,8 @@ def _height_stats(scan, fit, height_flat):
     raw_p1, raw_p50, raw_p99 = np.percentile(raw, [1, 50, 99])
     raw_std = float(raw.std())
     raw_p99_p1 = float(raw_p99 - raw_p1)
-    emb_eval_mask = scan.valid & (scan.response > 0.35)
-    emb_eval_55 = scan.valid & (scan.response > 0.55)
+    emb_eval_mask = scan.observed & (scan.response > 0.35)
+    emb_eval_55 = scan.observed & (scan.response > 0.55)
     cf = height_flat[fit.anchors]
     cp = np.percentile(cf, [1, 50, 99])
     ef = height_flat[emb_eval_mask]
@@ -177,7 +177,7 @@ def _draw_profiles(fig, axes, scan, fit, flat, row, col):
     )
     for i, line in enumerate([(row, slice(None)), (slice(None), col)]):
         ax = fig.add_subplot(subgrid[i])
-        valid = scan.valid[line]
+        valid = scan.observed[line]
         x_mm = np.arange(valid.size) * spacing
         raw = scan.height_mm[line]
         ax.plot(x_mm[valid], raw[valid], color="#1f77b4", lw=1.0, alpha=0.85, label="Raw h")

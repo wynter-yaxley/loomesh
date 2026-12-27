@@ -57,11 +57,9 @@ def _sweep_record(hf, anchors, regions, elapsed, fit):
 
 def _fit_cloth(scan, normal_hf, config):
     spacing = float(scan.frame["mm_per_px"])
-    anchors, support = select_cloth_anchors(
-        scan.response, scan.valid & scan.photo_valid, normal_hf, spacing
-    )
-    embroidery = scan.valid & (scan.response > 0.35)
-    dense = scan.valid & (scan.response > 0.55)
+    anchors, support = select_cloth_anchors(scan.response, scan.observed, normal_hf, spacing)
+    embroidery = scan.observed & (scan.response > 0.35)
+    dense = scan.observed & (scan.response > 0.55)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         embroidery.astype(np.uint8), connectivity=8
     )
@@ -142,7 +140,7 @@ def flatten_scan(
     error = float(np.max(np.abs(basis @ basis.T - np.eye(3))))
     if not error < 1e-6:
         raise ValueError(f"basis not orthonormal: {error}")
-    if collect_normals and not (scan.valid & (scan.response > 0.55)).any():
+    if collect_normals and not (scan.observed & (scan.response > 0.55)).any():
         raise ValueError("insufficient embroidery support for normal verification")
     with np.load(ap.ply_maps) as archive:
         fit = _fit_cloth(scan, archive["normal_hf"].astype(np.float32), config)

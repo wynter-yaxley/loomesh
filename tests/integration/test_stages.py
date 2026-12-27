@@ -68,6 +68,7 @@ def test_project_bake_and_flatten(tmp_path):
         normal_hf=np.zeros_like(height),
         inner_mask=valid,
         valid_mask=valid,
+        measured_mask=valid,
     )
     np.save(ap.dng_feat, (x * x + y * y < 50).astype("f4"))
     np.savez(

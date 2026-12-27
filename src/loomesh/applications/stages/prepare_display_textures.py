@@ -3,11 +3,11 @@
 import argparse
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.display import denoise_cloth_normals, estimate_illumination_gain, relight
+from loomesh.core.assets.textures import resize_mask
 from loomesh.workflows.paths import ArtifactPaths
 from loomesh.workflows.textures import read_texture, write_texture
 
@@ -41,15 +41,10 @@ def main() -> None:
         if args.deshadow:
             rgb = read_texture(ap.albedo_png)
             albedo = masks["albedo"]
-            size = albedo.shape[::-1]
-
-            def up(mask):
-                return cv2.resize(mask.astype("u1"), size, interpolation=cv2.INTER_NEAREST_EXACT).astype(
-                    bool
-                )
-
-            mm = spacing * valid.shape[1] / size[0]
-            gain = estimate_illumination_gain(rgb, albedo & up(valid), up(embroidery), mm)
+            mm = spacing * valid.shape[1] / albedo.shape[1]
+            gain = estimate_illumination_gain(
+                rgb, albedo & resize_mask(valid, albedo.shape), resize_mask(embroidery, albedo.shape), mm
+            )
             np.save(ap.illumination_gain, gain)
             write_texture(ap.display_albedo_png, relight(rgb, gain))
 

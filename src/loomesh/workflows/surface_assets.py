@@ -130,7 +130,7 @@ def bake_surface_assets(ap: ArtifactPaths, *, textures_only: bool = False) -> No
     high = read_scan_normals(ap.raw_ply, scan.frame, rows, cols)
     texture = bake_tangent_normals(mesh.grid_normals, high, scan.valid, scan.inner)
     write_texture(ap.normal_png, texture.rgb)
-    check = scan.inner & texture.valid
+    check = scan.inner & scan.observed & texture.valid
     normal = normal_statistics(texture, check & (feature < 0.05), check & (feature > 0.55))
     metadata.update(
         {

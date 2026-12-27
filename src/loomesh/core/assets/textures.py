@@ -1,6 +1,5 @@
 """Photo resampling and glTF material channels on a measured UV grid."""
 
-import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
@@ -24,6 +23,15 @@ def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 
     fill_zone = inv & (dist <= radius_px)
     out[fill_zone] = img[indices[0][fill_zone], indices[1][fill_zone]]
     return out
+
+
+def resize_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Nearest scan center, choosing the higher index at exact half-pixel ties."""
+    axes = [
+        (2 * np.arange(count, dtype=np.int64) + 1) * size // (2 * count)
+        for count, size in zip(shape, mask.shape, strict=True)
+    ]
+    return mask[np.ix_(*axes)]
 
 
 def bake_albedo(
@@ -54,9 +62,7 @@ def bake_albedo(
             rgb, col_a, row_a, flow_dx, flow_dy, scan_to_image
         )
     # Dilate valid cloth edge 6 px outward on supersampled albedo to eliminate seam bleeding
-    valid_hr = cv2.resize(valid.astype(np.uint8), (W_a, H_a), interpolation=cv2.INTER_NEAREST).astype(
-        bool
-    )
+    valid_hr = resize_mask(valid, (H_a, W_a))
     albedo_rgb = dilate_outside_mask_rgb(albedo_rgb, valid_hr & measured, radius_px=6)
     return albedo_rgb, valid_hr, measured
 

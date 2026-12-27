@@ -65,7 +65,16 @@ def test_plain_cloth_can_be_flattened_without_baking(tmp_path):
     ap.ensure_dirs()
     values = np.zeros((24, 32), "f4")
     valid = np.ones_like(values, bool)
-    np.savez(ap.ply_maps, height_map=values, normal_hf=values, inner_mask=valid, valid_mask=valid)
+    measured = valid.copy()
+    measured[12, 16] = False
+    np.savez(
+        ap.ply_maps,
+        height_map=values,
+        normal_hf=values,
+        inner_mask=valid,
+        valid_mask=valid,
+        measured_mask=measured,
+    )
     np.save(ap.dng_feat, values)
     np.savez(ap.alignment_result, H_ply_to_dng=np.eye(3), chosen_mode="homog")
     frame = {"grid_w": 32, "origin": np.zeros(3), "mm_per_px": 0.15, "u_min": 0, "v_max": 0}
@@ -88,6 +97,7 @@ def test_plain_cloth_can_be_flattened_without_baking(tmp_path):
     assert ap.flattened_colored_ply.read_bytes() == ap.colored_ply.read_bytes()
     assert not ap.mesh_data_flat.exists()
     with np.load(ap.flatten_surface) as archive:
+        np.testing.assert_array_equal(archive["cloth_fit_mask"], measured)
         diagnostics = json.loads(str(archive["diagnostics_json"]))
     assert [r["lam2"] for r in diagnostics["sweep"]] == [1.0, 2.0]
     assert diagnostics["sweep"][0]["emb35_mean_mm"] is None
@@ -99,7 +109,9 @@ def test_flat_bake_rejects_reversed_slopes_and_missing_support(tmp_path):
     frame = {"mm_per_px": 1.0, "u_min": 0, "v_max": 0}
     valid = np.ones_like(x, bool)
     mesh = build_surface_mesh(height, valid, frame, np.eye(3))
-    scan = SimpleNamespace(frame=frame, inner=valid, valid=valid, photo_valid=valid, response=valid)
+    scan = SimpleNamespace(
+        frame=frame, inner=valid, valid=valid, observed=valid, photo_valid=valid, response=valid
+    )
     vectors = np.stack((-0.02 * x, 0.02 * y, np.ones_like(x)), axis=-1)
     ap = ArtifactPaths(tmp_path)
     for direction, mask, reason in (
@@ -123,3 +135,15 @@ def test_texture_io_rejects_corruption_and_failed_encoding(tmp_path, monkeypatch
     with pytest.raises(OSError, match="encode"):
         write_texture(path, np.ones((2, 2, 3), "u1"))
     assert path.read_bytes() == b"invalid"
+
+
+def test_albedo_mask_uses_nearest_pixel_centers():
+    from loomesh.core.assets.textures import bake_albedo
+
+    y, x = np.indices((33, 33))
+    valid = (x >= 9) & (x <= 25) & (y > 5) & (y < 28)
+    zero = np.zeros_like(x, "f4")
+    rgb = np.zeros((*x.shape, 3), "u1")
+    _, result, _ = bake_albedo(rgb, valid, zero, zero, np.eye(3))
+    indices = np.floor((np.arange(50) + 0.5) * 33 / 50).astype(int)
+    np.testing.assert_array_equal(result, valid[np.ix_(indices, indices)])
