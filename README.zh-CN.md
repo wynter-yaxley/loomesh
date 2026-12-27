@@ -1,25 +1,26 @@
-# LooMesh
+<h1 align="center">LooMesh</h1>
 
-[English](README.md) | 简体中文
+<p align="center"><em>Where the loom meets the mesh.</em></p>
 
-*Where the loom meets the mesh.*
+<p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-LooMesh 是一套面向刺绣与传统纺织类文化遗产的开源三维数字化管线。项目将工业级**高精度三维白模扫描（`.ply`）**与消费级**16-bit RAW 实拍影像（`.dng`）**跨模态自动配准融合，在通过遮罩双调和曲面展平消除底布宏观褶皱的同时完整保留丝线微观针脚浮雕，并一键产出科研级彩色/展平网格与轻量化 PBR `GLB` / `.blend` 展示资产。
+LooMesh 是面向苏绣与传统纺织品三维数字化的开源 Python 库和命令行工具。它将三维扫描的几何细节与 RAW 照片的色彩配准融合，生成可供研究、编辑和在线展示的三维模型。
 
-![展平版 GLB Cycles 四视角 3D 渲染效果](docs/assets/flattened_glb_render.jpg)
+![展平版 GLB 的 Cycles 四视角渲染](docs/assets/flattened_glb_render.jpg)
 
 ## 核心特性
 
-- **工业 3D 白模 + 16-bit RAW 跨模态色彩融合** — 科学显影线性 DNG RAW 数据（自动兼容 `OpcodeList2` 镜头暗角校正与 `rawpy` 多品牌 16-bit 解码、白平衡及色彩管理），将高保真丝线色彩精准映射至千万级工业 `.ply` 三维几何。
-- **抗褶皱高频法线自动配准** — 不依赖原始模型颜色，从三维扫描中提取带通高频法线与相对高度浮雕特征以抑制宏观布面褶皱，结合全局粗搜（手性 × 360° × 多尺度）、多尺度 ECC 单应性精化及稀疏块 NCC + 强正则 RBF 平滑非刚性微调，实现亚毫米级边缘咬合。
-- **遮罩双调和底布展平（保留微观针脚）** — 剔除刺绣区域，仅在纯底布锚点上求解加权双调和薄板样条（TPS）参考曲面并同步校正顶点法向，在彻底拉平宏观大褶皱的同时完整保留刺绣针脚立体起伏：
+- **扫描上色** — 显影 16-bit RAW 照片（`.dng`），将颜色映射到工业扫描得到的无色三维网格（`.ply`）。
+- **跨模态配准** — 从扫描法线和相对高度中提取针脚纹理，结合全局搜索、多尺度 ECC 和正则化 RBF 局部校正，对齐照片与网格。
+- **底布展平** — 用刺绣遮罩选出底布锚点，拟合双调和曲面，减弱大尺度褶皱并保留针脚起伏。以展平诊断图中的样本为例。
   - 底布高度标准差 `std`：**1.725 mm → 0.019 mm**（压平约 **88.7×**）
-  - 底布峰谷差 `p99–p1`：**7.986 mm → 0.107 mm**（压平约 **74.4×**）
-- **科研存档与 Web 展示双轨导出** — 同步输出全量科研级彩色/展平 `.ply`、无接缝烘焙 PBR 贴图（`albedo`、`normal`、`roughness`）、自包含 `.blend` 工程，以及经无头 Blender 自动回导验证的轻量化 `.glb` 模型与多视角质检图。
+  - 底布高度百分位差 `p99–p1`：**7.986 mm → 0.107 mm**（压平约 **74.4×**）
+- **科研存档与展示** — 分别保存原始形态和展平后的彩色 `.ply`。可用纯 Python 导出带 PBR 贴图的 `.glb`，或用 Blender 打包 `.blend` 并回导渲染验证。
+- **[可编辑针迹重建](docs/stitch-reconstruction.md)（实验）** — 从展平的 LooMesh GLB 推断直针方向、粗细和交叠关系，生成分层的 Blender 曲线，保留无法判定的交叉点。
 
 ## 效果与质检展示
 
-### 亚毫米级跨模态对齐（纯单应性 vs. 强正则平滑 RBF）
+### 跨模态对齐（纯单应性 vs. 强正则平滑 RBF）
 
 ![1:1 局部对齐对比](docs/assets/closeup_alignment.jpg)
 
@@ -29,7 +30,7 @@ LooMesh 是一套面向刺绣与传统纺织类文化遗产的开源三维数字
 
 ## 安装
 
-需要 **Python ≥ 3.10**。仅 `--render` 和默认的 Blender 资产后端需要 **Blender**，可通过 `BLENDER_BIN` 或 `PATH` 指定。
+需要 **Python ≥ 3.10**。渲染预览、默认的资产导出后端和针迹重建的 `.blend` 输出需要 **Blender**，可通过 `BLENDER_BIN` 或 `PATH` 指定。扫描上色、科研展平、纯 Python 导出 GLB 和 `reconstruct --analysis-only` 均可独立运行。
 
 CI 验证[最低依赖组合](ci/minimum.txt)。指定其他 `--python` 时，该环境需安装同源码的 LooMesh，阶段以隔离模式运行。
 

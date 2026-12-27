@@ -1,25 +1,26 @@
-# LooMesh
+<h1 align="center">LooMesh</h1>
 
-English | [简体中文](README.zh-CN.md)
+<p align="center"><em>Where the loom meets the mesh.</em></p>
 
-*Where the loom meets the mesh.*
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-LooMesh is an open-source digitization pipeline that fuses industrial **3D geometry scans (`.ply`)** with **16-bit RAW photography (`.dng`)** to produce high-fidelity colored meshes, wrinkle-flattened research surfaces, and lightweight PBR GLB / `.blend` assets for embroidery and textile heritage.
+LooMesh is an open-source Python library and CLI for digitizing Suzhou embroidery and other textiles. It aligns 3D scans with RAW photographs to create full-color models for research, editing and online exhibitions.
 
-![Flattened GLB Cycles render showcase](docs/assets/flattened_glb_render.jpg)
+![Four Cycles views of the flattened GLB](docs/assets/flattened_glb_render.jpg)
 
 ## Key Features
 
-- **Cross-modal 3D + 16-bit RAW fusion** — Decodes linear DNG RAW data with flat-field correction, white balance, and color management (`sRGB`), then maps sharp true-color embroidery detail onto high-density industrial `.ply` geometry.
-- **Wrinkle-resistant high-frequency normal alignment** — Extracts band-pass normal and height relief cues from the 3D scan to suppress macroscopic cloth folds, aligning geometry and photography via coarse homography, ECC refinement, and strongly regularized RBF warping.
-- **Masked biharmonic cloth flattening** — Fits a weighted biharmonic TPS surface strictly over non-embroidered cloth anchors, flattening macro wrinkles while preserving micro stitch relief:
+- **Color mapping** — Develop 16-bit RAW photographs (`.dng`) and map their colors onto uncolored industrial scans (`.ply`).
+- **Cross-modal registration** — Extract stitch detail from surface normals and relative heights, then align the photograph and mesh using global search, multiscale ECC and regularized local RBF corrections.
+- **Cloth flattening** — Fit a biharmonic surface to cloth samples outside the embroidery mask to reduce broad wrinkles while retaining stitch relief. The following measurements describe the example shown below.
   - Cloth height `std`: **1.725 mm → 0.019 mm** (~88.7× reduction)
   - Cloth `p99–p1`: **7.986 mm → 0.107 mm** (~74.4× reduction)
-- **Research & web-ready asset export** — Outputs colored and flattened `.ply` point clouds for archival measurement alongside baked PBR textures (`albedo`, `normal`, `roughness`), packed `.blend` scenes, and verified `.glb` previews via headless Blender.
+- **Archival and display assets** — Save the original and flattened colored surfaces as separate `.ply` files. Export textured PBR `.glb` assets in Python, or use Blender to package `.blend` scenes and render the reimported GLB for verification.
+- **[Editable stitch reconstruction](docs/stitch-reconstruction.md) (experimental)** — Infer straight stitches, variable widths and crossing orders from a flattened LooMesh GLB. Edit the resulting curves by layer in Blender and review unresolved crossings.
 
 ## Visual QA Showcase
 
-### Sub-millimeter Alignment (Homography vs. Regularized RBF)
+### Cross-modal Alignment (Homography vs. Regularized RBF)
 
 ![Closeup alignment comparison](docs/assets/closeup_alignment.jpg)
 
@@ -29,7 +30,7 @@ LooMesh is an open-source digitization pipeline that fuses industrial **3D geome
 
 ## Installation
 
-Requires **Python ≥ 3.10**. Only `--render` and the default Blender asset backend require **Blender** on `PATH` or via `BLENDER_BIN`.
+Requires **Python ≥ 3.10**. Preview rendering, the default asset backend and `.blend` output from stitch reconstruction require **Blender** on `PATH` or via `BLENDER_BIN`. Color mapping, research flattening, Python GLB export and `reconstruct --analysis-only` run without Blender.
 
 The [minimum dependency set](ci/minimum.txt) is exercised in CI. An alternate `--python` must have the same LooMesh sources installed. It runs in isolated mode.
 
