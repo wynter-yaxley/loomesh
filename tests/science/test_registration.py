@@ -169,6 +169,7 @@ def test_multiscale_affine_landmarks(tmp_path):
     np.savez(
         ap.ply_maps, normal_hf=np.hypot(*np.gradient(h)), inner_mask=np.ones_like(h, bool), height_hp=h
     )
+    np.savez(ap.ply_frame, mm_per_px=0.15)
     np.save(ap.dng_feat, d)
     assert cv2.imwrite(str(ap.dng_srgb), np.repeat((d * 255).astype("u1")[..., None], 3, axis=2))
     subprocess.run(
@@ -205,6 +206,12 @@ def test_sparse_matches_recover_offset_and_reject_boundary_peaks():
     points, shifts = match_patches_ncc(image, shifted, support)
     assert points.shape == (9, 2)
     np.testing.assert_allclose(shifts - [4, -2], 0, atol=0.05)
+    half = image[::2, ::2].copy()
+    centers, offsets = match_patches_ncc(
+        half, np.roll(half, (-1, 2), axis=(0, 1)), support[::2, ::2], 0.30
+    )
+    np.testing.assert_array_equal(centers * 2, points)
+    np.testing.assert_allclose(offsets * 2, [[4, -2]] * len(points), atol=0.1)
     for photo, mask in ((np.roll(image, 22, axis=1), support), (image * 0, support), (image, ~support)):
         assert not match_patches_ncc(image, photo, mask)[0].size
 
@@ -263,3 +270,30 @@ def test_compact_alignment_dim_photo(tmp_path):
         metrics = json.loads(str(archive["metrics_json"]))
     assert metrics["flow_jac_min"] == metrics["flow_jac_max"] == 1
     assert metrics["valid_fraction"] > 0.97 and paths.closeup_check.is_file()
+
+
+def test_repeated_motif_rejects_two_equal_translations():
+    from loomesh.core.registration.matching import ScanFeatures, extract_photo_features, normalize_scan
+    from loomesh.core.registration.search import estimate_coarse_alignment
+
+    y, x = np.indices((500, 600), dtype="f4")
+    v, u = np.indices((800, 1800), dtype="f4")
+    relief, image = np.zeros_like(x), np.zeros_like(u)
+    for a, b, r in (
+        (120, 120, 22),
+        (450, 140, 37),
+        (295, 92, 21),
+        (190, 329, 29),
+        (390, 346, 31),
+        (475, 260, 23),
+        (278, 285, 17),
+    ):
+        relief += 0.5 * np.exp(-((((x - a) ** 2 + (y - b) ** 2) / r**2) ** 2))
+        image += np.exp(-((((u - 510 - a * 1.3) ** 2 + (v - 75 - b * 1.3) ** 2) / (r * 1.3) ** 2) ** 3))
+    # Both x' = 1.3 x + 510 and x' = 1.3 x - 270 reproduce the photograph.
+    relief = np.tile(relief, (1, 2))
+    normals = np.hypot(*np.gradient(relief))
+    interior = np.ones_like(relief, bool)
+    scan = ScanFeatures(normalize_scan(normals, interior), interior, relief, normals)
+    with pytest.raises(ValueError, match="ambiguous"):
+        estimate_coarse_alignment(scan, extract_photo_features(image, 2.5))

@@ -20,10 +20,11 @@ class PhotoFeatures(NamedTuple):
     balanced_mix: np.ndarray
 
 
-def scan_interior(inner_mask: np.ndarray, photo: np.ndarray) -> np.ndarray:
+def scan_interior(inner_mask: np.ndarray, photo: np.ndarray, spacing: float = 0.15) -> np.ndarray:
+    diameter = 2 * round(1.5 / spacing) + 1
     inner_clean = cv2.erode(
         inner_mask.astype(np.uint8),
-        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)),
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (diameter, diameter)),
     ).astype(bool)
     if not inner_clean.any() or not (photo > 0.1).any():
         raise ValueError("no registration support")
@@ -93,16 +94,16 @@ def _match_window(tmpl, win, search_r):
 
 
 def match_patches_ncc(
-    scan: np.ndarray, warped_photo: np.ndarray, interior: np.ndarray
+    scan: np.ndarray, warped_photo: np.ndarray, interior: np.ndarray, spacing: float = 0.15
 ) -> tuple[np.ndarray, np.ndarray]:
     """Find sparse correspondences with subpixel offsets in (column, row) order."""
     H_p, W_p = scan.shape
-    patch_half = 90
-    search_r = 22
-    step = 90
+    step = patch_half = max(2, round(13.5 / spacing))
+    search_r = max(2, round(3.3 / spacing))
+    sigma = 0.15 / spacing
 
-    p_match = cv2.GaussianBlur(scan, (0, 0), 1.0)
-    d_match = cv2.GaussianBlur(warped_photo, (0, 0), 1.0)
+    p_match = cv2.GaussianBlur(scan, (0, 0), sigma)
+    d_match = cv2.GaussianBlur(warped_photo, (0, 0), sigma)
 
     pts_raw, shifts_raw = [], []
     for cy in range(search_r + patch_half, H_p - search_r - patch_half, step):

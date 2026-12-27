@@ -60,6 +60,7 @@ def refine_local_alignment(
     gap: float,
     smoothing: float,
     limit_px: float,
+    spacing: float = 0.15,
 ) -> LocalAlignment:
     """Validate support, measure local shifts and select either a bounded field or zero displacement."""
     ply_sub, inner_clean, height_hp, normal_hf = scan
@@ -73,9 +74,9 @@ def refine_local_alignment(
     )
 
     quality = check_homography(H, normal_hf.shape, photo.solid.shape, score, gap)
-    points, shifts = match_patches_ncc(ply_sub, w_m37_h, inner_clean)
+    points, shifts = match_patches_ncc(ply_sub, w_m37_h, inner_clean, spacing)
     dx, dy, decision = fit_displacement_rbf(
-        points, shifts, normal_hf.shape, smoothing, limit_px, trusted=bool(quality)
+        points, shifts, normal_hf.shape, smoothing, limit_px, trusted=bool(quality), spacing=spacing
     )
     x, y = displacement_grid(dx, dy)
     corrected = PhotoFeatures(*(displace_features(arr, x, y) for arr in projected))

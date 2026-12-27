@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from loomesh.core.registration.matching import PhotoFeatures, ScanFeatures
+from loomesh.core.registration.matching import PhotoFeatures, ScanFeatures, masked_ncc
 
 
 def _motif_bounds(arr):
@@ -41,27 +41,40 @@ def _window_sums(integral, rh, rw):
 def _score_rotation(p_small, rot, integrals):
     rh, rw = rot.shape
     if rh >= p_small.shape[0] or rw >= p_small.shape[1] or float(np.std(rot)) < 1e-4:
-        return None
+        return []
     res = cv2.matchTemplate(p_small, rot, cv2.TM_CCOEFF_NORMED)
     s1, s2, m_sum = (_window_sums(arr, rh, rw) for arr in integrals)
     area = float(rw * rh)
     std = np.sqrt(np.maximum(0.0, s2 / area - (s1 / area) ** 2))
     valid = (m_sum >= 0.70 * area) & (std > 0.04)
     sub = np.where(valid, np.nan_to_num(res, nan=-1.0), -1.0).astype(np.float32)
-    _, max_val, _, max_loc = cv2.minMaxLoc(sub)
+    # A second copy can have the same handedness, angle and scale.
+    peaks = []
+    radius = max(2, round(min(rh, rw) * 0.2))
+    for _ in range(2):
+        _, score, _, (x, y) = cv2.minMaxLoc(sub)
+        if score < 0:
+            break
+        peaks.append((score, x + (rw - 1) / 2, y + (rh - 1) / 2))
+        sub[max(0, y - radius) : y + radius + 1, max(0, x - radius) : x + radius + 1] = -1
+    return peaks
 
-    if max_val < 0.0:
-        return None
-    return max_val, max_loc[0] + (rw - 1) / 2.0, max_loc[1] + (rh - 1) / 2.0
+
+def _distinct(a, b, span):
+    distance = max(abs(a[4] - b[4]), abs(a[5] - b[5]))
+    return (
+        a[1] != b[1]
+        or abs((a[2] - b[2] + 180) % 360 - 180) > 20
+        or max(a[3], b[3]) > 1.2 * min(a[3], b[3])
+        or distance > 0.2 * span / min(a[3], b[3])
+    )
 
 
-def _rank_hypotheses(results):
+def _rank_hypotheses(results, span):
     results.sort(key=lambda x: x[0], reverse=True)
     distinct = []
     for r in results:
-        if all(
-            (r[1] != d[1]) or (min(abs(r[2] - d[2]), 360.0 - abs(r[2] - d[2])) > 20.0) for d in distinct
-        ):
+        if all(_distinct(r, d, span) for d in distinct):
             distinct.append(r)
         if len(distinct) >= 3:
             break
@@ -70,9 +83,14 @@ def _rank_hypotheses(results):
     return distinct, gap
 
 
+def _resize(image, scale):
+    h, w = image.shape
+    return cv2.resize(image, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+
+
 def _prepare_search(ply_f, inner_clean, p_s):
     p_small = cv2.GaussianBlur(
-        cv2.resize(ply_f, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA),
+        _resize(ply_f, p_s),
         (0, 0),
         1.0,
     ).astype(np.float32)
@@ -91,9 +109,10 @@ def _prepare_search(ply_f, inner_clean, p_s):
     return p_small, (ii_s, ii_sq, ii_m)
 
 
-def _search_rotations(d_crop, center, p_small, integrals, p_s):
+def _search_rotations(d_crop, center, p_small, integrals, scan_shape):
+    sy, sx = np.divide(p_small.shape, scan_shape)
     dng_cx, dng_cy = center
-    d_sb = cv2.resize(d_crop, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
+    d_sb = _resize(d_crop, 0.18).astype(np.float32)
 
     # Broad physical scale sweep (dng_px / ply_px) covering typical macro & telephoto rigs
     scales = np.geomspace(0.65, 2.20, 26)
@@ -116,13 +135,20 @@ def _search_rotations(d_crop, center, p_small, integrals, p_s):
             for ang in angles:
                 rot = _rotate(tmpl0, float(ang))
 
-                hit = _score_rotation(p_small, rot, integrals)
-                if hit is not None:
-                    score, x, y = hit
+                for score, x, y in _score_rotation(p_small, rot, integrals):
                     results.append(
-                        (float(score), flip, float(ang), float(sc), x / p_s, y / p_s, dng_cx, dng_cy)
+                        (
+                            float(score),
+                            flip,
+                            float(ang),
+                            float(sc),
+                            (x + 0.5) / sx - 0.5,
+                            (y + 0.5) / sy - 0.5,
+                            dng_cx,
+                            dng_cy,
+                        )
                     )
-    return _rank_hypotheses(results)
+    return _rank_hypotheses(results, min(d_crop.shape))
 
 
 def _search_channels(scan, photo, ply_coarse):
@@ -148,7 +174,7 @@ def _search_channels(scan, photo, ply_coarse):
     for label, channel in candidates:
         crop = channel[dy0:dy1, dx0:dx1].astype(np.float32)
         center = (dx0 + (crop.shape[1] - 1) / 2.0, dy0 + (crop.shape[0] - 1) / 2.0)
-        distinct, gap = _search_rotations(crop, center, p_small, integrals, 0.18)
+        distinct, gap = _search_rotations(crop, center, p_small, integrals, ply_coarse.shape)
         if distinct and (best is None or distinct[0][0] > best[1][0][0]):
             best = label, distinct, gap, crop
     if best is None:
@@ -156,14 +182,15 @@ def _search_channels(scan, photo, ply_coarse):
     return best
 
 
-def _refine_position(rot, p_small, pcx0, pcy0, p_s, win_r):
+def _refine_position(rot, p_small, pcx0, pcy0, scales, win_r):
+    sy, sx = scales
     rh, rw = rot.shape
     if rh >= p_small.shape[0] or rw >= p_small.shape[1]:
         return None
     res = cv2.matchTemplate(p_small, rot, cv2.TM_CCOEFF_NORMED)
     r_h, r_w = res.shape
-    cx_exp = pcx0 * p_s - (rw - 1) / 2.0
-    cy_exp = pcy0 * p_s - (rh - 1) / 2.0
+    cx_exp = (pcx0 + 0.5) * sx - rw / 2
+    cy_exp = (pcy0 + 0.5) * sy - rh / 2
     x_lo = max(0, int(cx_exp - win_r))
     x_hi = min(r_w, int(cx_exp + win_r) + 1)
     y_lo = max(0, int(cy_exp - win_r))
@@ -174,8 +201,8 @@ def _refine_position(rot, p_small, pcx0, pcy0, p_s, win_r):
     _, max_val, _, max_loc = cv2.minMaxLoc(sub)
     gx = max_loc[0] + x_lo
     gy = max_loc[1] + y_lo
-    pcx = (gx + (rw - 1) / 2.0) / p_s
-    pcy = (gy + (rh - 1) / 2.0) / p_s
+    pcx = (gx + rw / 2) / sx - 0.5
+    pcy = (gy + rh / 2) / sy - 0.5
 
     return float(max_val), pcx, pcy
 
@@ -185,14 +212,15 @@ def _refine_coarse(d_crop, ply_f, top_cand, p_s=0.30):
     base = cv2.flip(d_crop, 1) if flip else d_crop
 
     p_small = cv2.GaussianBlur(
-        cv2.resize(ply_f, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA),
+        _resize(ply_f, p_s),
         (0, 0),
         1.2,
     ).astype(np.float32)
-    d_sb = cv2.resize(base, (0, 0), fx=p_s, fy=p_s, interpolation=cv2.INTER_AREA).astype(np.float32)
+    d_sb = _resize(base, p_s).astype(np.float32)
     scales = sc0 * np.linspace(0.90, 1.12, 12)
     angles = ang0 + np.arange(-8, 9, 1, dtype=np.float32)
-    win_r = round(120 * p_s) + 10
+    ratios = np.divide(p_small.shape, ply_f.shape)
+    win_r = min(round(120 * p_s) + 10, max(3, round(0.09 * min(d_sb.shape) / sc0)))
 
     best = None
     for sc in scales:
@@ -209,7 +237,7 @@ def _refine_coarse(d_crop, ply_f, top_cand, p_s=0.30):
         for ang in angles:
             rot = _rotate(tmpl0, float(ang) % 360.0)
 
-            result = _refine_position(rot, p_small, pcx0, pcy0, p_s, win_r)
+            result = _refine_position(rot, p_small, pcx0, pcy0, ratios, win_r)
             if result is not None and (best is None or result[0] > best[0]):
                 best = (
                     result[0],
@@ -239,6 +267,32 @@ def _initial_homography(cand):
     return H_p2d / H_p2d[2, 2]
 
 
+def _regional_advantage(scan, photo, shape, best, rival):
+    """Compare four disjoint optical regions where both mappings have scan support."""
+    h, w = shape
+    stride = max(1, int(np.ceil(max(shape) / 512)))
+    x, y = best[6:]
+    left, top = round(x - (w - 1) / 2), round(y - (h - 1) / 2)
+    edge = photo.edge[top : top + h : stride, left : left + w : stride]
+    crop = np.array([[1, 0, -left], [0, 1, -top], [0, 0, stride]]) / stride
+    valid = np.ones(edge.shape, bool)
+    projections = []
+    for peak in (best, rival):
+        H = crop @ _initial_homography(peak)
+        projections.append(cv2.warpPerspective(scan.normalized, H, edge.shape[::-1]))
+        valid &= cv2.warpPerspective(
+            scan.interior.astype("u1"), H, edge.shape[::-1], flags=cv2.INTER_NEAREST
+        ).astype(bool)
+    v, u = np.divide(edge.shape, 2).astype(int)
+    differences = []
+    for row in (slice(None, v), slice(v, None)):
+        for col in (slice(None, u), slice(u, None)):
+            region = row, col
+            a, b = (masked_ncc(p[region], edge[region], valid[region]) for p in projections)
+            differences.append(a - b)
+    return np.median(differences)
+
+
 def estimate_coarse_alignment(
     scan: ScanFeatures, photo: PhotoFeatures
 ) -> tuple[np.ndarray, np.ndarray, dict]:
@@ -253,6 +307,15 @@ def estimate_coarse_alignment(
 
     label, distinct, gap, crop = _search_channels(scan, photo, ply_coarse)
     fine = _refine_coarse(crop, ply_coarse, distinct[0])
+    if gap < 0.03:
+        for other in distinct[1:]:
+            if distinct[0][0] - other[0] >= 0.03:
+                break
+            rival = _refine_coarse(crop, ply_coarse, other)
+            if _regional_advantage(scan, photo, crop.shape, fine, rival) < 0.01:
+                raise ValueError("ambiguous homography across motif regions")
+        if gap < 0.01:
+            raise ValueError("ambiguous homography")
     return (
         _initial_homography(fine),
         ply_coarse,

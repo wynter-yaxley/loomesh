@@ -9,10 +9,10 @@ from loomesh.workflows.paths import ArtifactPaths
 
 def load_alignment_inputs(paths: ArtifactPaths) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     response = np.load(paths.dng_feat).astype(np.float32)
-    with np.load(paths.ply_maps) as maps:
+    with np.load(paths.ply_maps) as maps, np.load(paths.ply_frame) as frame:
         normals = maps["normal_hf"].astype(np.float32)
         height = maps["height_hp"].astype(np.float32)
-        interior = scan_interior(maps["inner_mask"].astype(bool), response)
+        interior = scan_interior(maps["inner_mask"].astype(bool), response, float(frame["mm_per_px"]))
     return response, normals, height, interior
 
 
