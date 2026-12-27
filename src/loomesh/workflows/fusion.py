@@ -31,7 +31,7 @@ OPERATIONS = {
     "3a": Operation("estimate_global_alignment", 8, ply=""),
     "3b": Operation("refine_and_colorize", 7),
     "4": Operation("render_scan_preview", 4, blender=True, ply="colored_ply"),
-    "5a": Operation("bake_surface_assets", 6),
+    "5a": Operation("bake_surface_assets", 7),
     "6a": Operation("flatten_surface", 6),
     "display": Operation("prepare_display_textures", 2),
     "5b": Operation("export_blender_assets", 4, blender=True, export=True),

@@ -113,9 +113,11 @@ def dense_surface(folder, side):
     triangles = _grid_file(src, side)
     start = perf_counter()
     layout = inspect_ply(src)
+    inspected = perf_counter()
     frame = ScanFrame(np.zeros(3), np.eye(3), np.ones(3), 0, side - 1, 1 - side, 0, 0, 0, 1)
     points = np.memmap(src, layout.dtype, "r", len(layout.header), shape=(layout.n_verts,))
     grid = rasterize_scan(points, frame)
+    projected = perf_counter()
     write_colors(src, dst, lambda chunk: np.full((len(chunk), 3), 127, "u1"))
     output = inspect_ply(dst)
     if grid.measured_count != side**2 or output.n_faces != triangles:
@@ -126,6 +128,7 @@ def dense_surface(folder, side):
         while block := before.read(1 << 20):
             if block != after.read(len(block)):
                 raise ValueError("changed face indices")
+    verified = perf_counter()
     photo = np.full((side, side, 3), 127, "u1")
     zero = np.zeros((side, side), "f4")
     texture, valid, measured = bake_albedo(photo, grid.valid_mask, zero, zero, np.eye(3))
@@ -136,6 +139,10 @@ def dense_surface(folder, side):
         "triangles": triangles,
         "grid_pixels": grid.valid_mask.size,
         "texture_pixels": measured.size,
+        "inspect_s": inspected - start,
+        "rasterize_s": projected - inspected,
+        "color_and_verify_s": verified - projected,
+        "texture_and_verify_s": perf_counter() - verified,
         "wall_s": perf_counter() - start,
         "process_peak_bytes": _peak(psutil.Process()),
     }

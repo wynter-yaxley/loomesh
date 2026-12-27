@@ -91,6 +91,25 @@ def sample_photo(
     return sample_image(image, x, y)
 
 
+GRID_TILE_PIXELS = 262144
+
+
+def sample_photo_grid(
+    image: np.ndarray, flow_dx: np.ndarray, flow_dy: np.ndarray, H: np.ndarray, shape: tuple[int, int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample a regular scan or UV grid at texel centers, keeping weights local to a tile."""
+    h, w = shape
+    x = (np.arange(w) + 0.5) * flow_dx.shape[1] / w - 0.5
+    y = (np.arange(h) + 0.5) * flow_dx.shape[0] / h - 0.5
+    out = np.empty((*shape, *image.shape[2:]), dtype=image.dtype)
+    valid = np.empty(shape, bool)
+    rows = max(1, GRID_TILE_PIXELS // w)
+    for start in range(0, h, rows):
+        tile = slice(start, start + rows)
+        out[tile], valid[tile] = sample_photo(image, x[None, :], y[tile, None], flow_dx, flow_dy, H)
+    return out, valid
+
+
 def sample_image(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Sample precomputed photo coordinates, checking each image's actual extent."""
     valid = _inside(x, y, image.shape)

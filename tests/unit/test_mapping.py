@@ -38,3 +38,20 @@ def test_selected_flow():
     for mode in ({"chosen_mode": "rejected"}, {"flow_dx": flow, "flow_dy": flow}):
         with pytest.raises(ValueError, match="unknown"):
             selected_flow(mode, flow.shape)
+
+
+def test_tiled_grid_matches_direct_samples(monkeypatch):
+    from loomesh.core.registration import mapping
+
+    y, x = np.indices((17, 29), dtype="f4")
+    dx, dy = y / 12, x / 18
+    H = np.array([[1, 0, -1.25], [0.02, 1, 0.5], [0, 0, 1]])
+    monkeypatch.setattr(mapping, "GRID_TILE_PIXELS", 97)
+    for image, shape in ((x + y, x.shape), (np.stack([x, y, x + y], axis=-1).astype("u1"), (26, 44))):
+        row, col = np.indices(shape)
+        a, b = sample_photo(
+            image, (col + 0.5) * 29 / shape[1] - 0.5, (row + 0.5) * 17 / shape[0] - 0.5, dx, dy, H
+        )
+        values, mask = mapping.sample_photo_grid(image, dx, dy, H, shape)
+        np.testing.assert_array_equal(mask, b)
+        np.testing.assert_array_equal(values, a)
