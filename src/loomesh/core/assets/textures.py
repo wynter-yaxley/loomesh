@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-from loomesh.core.registration.mapping import sample_photo_grid
+from loomesh.core.registration.mapping import resize_mask, sample_photo_grid
 
 ALBEDO_SCALE = 1.5
 ROUGH_CLOTH = 0.88
@@ -23,15 +23,6 @@ def dilate_outside_mask_rgb(img: np.ndarray, mask: np.ndarray, radius_px: int = 
     fill_zone = inv & (dist <= radius_px)
     out[fill_zone] = img[indices[0][fill_zone], indices[1][fill_zone]]
     return out
-
-
-def resize_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
-    """Nearest scan center, choosing the higher index at exact half-pixel ties."""
-    axes = [
-        (2 * np.arange(count, dtype=np.int64) + 1) * size // (2 * count)
-        for count, size in zip(shape, mask.shape, strict=True)
-    ]
-    return mask[np.ix_(*axes)]
 
 
 def bake_albedo(

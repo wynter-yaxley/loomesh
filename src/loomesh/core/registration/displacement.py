@@ -2,7 +2,6 @@
 
 import cv2
 import numpy as np
-from scipy.interpolate import RBFInterpolator
 
 from loomesh.core.registration.mapping import bilinear_sample_f32
 
@@ -14,6 +13,8 @@ def _spread(points, shape):
 
 def _interpolate(points, values, shape, smoothing, limit, spacing):
     """Evaluate on quarter-scale pixel centers and taper far from measured support."""
+    from scipy.interpolate import RBFInterpolator
+
     h, w = shape
     qh, qw = max(2, round(h / 4)), max(2, round(w / 4))
     y, x = np.indices((qh, qw))

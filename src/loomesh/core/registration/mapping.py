@@ -91,6 +91,15 @@ def sample_photo(
     return sample_image(image, x, y)
 
 
+def resize_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Nearest scan center, choosing the higher index at exact half-pixel ties."""
+    axes = [
+        (2 * np.arange(count, dtype=np.int64) + 1) * size // (2 * count)
+        for count, size in zip(shape, mask.shape, strict=True)
+    ]
+    return mask[np.ix_(*axes)]
+
+
 GRID_TILE_PIXELS = 262144
 
 

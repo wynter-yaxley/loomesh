@@ -2,7 +2,6 @@
 
 import cv2
 import numpy as np
-from scipy.ndimage import binary_fill_holes
 
 
 def _components(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -29,6 +28,8 @@ def _corner_peak(response):
 
 def _panel_region(lab):
     """Find the dominant tinted component and mask its interior, away from the seam."""
+    from scipy.ndimage import binary_fill_holes
+
     h, w = lab.shape[:2]
     L, a, b = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
     chroma = np.sqrt(a * a + b * b)

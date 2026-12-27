@@ -7,7 +7,7 @@ import numpy as np
 
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.display import denoise_cloth_normals, estimate_illumination_gain, relight
-from loomesh.core.assets.textures import resize_mask
+from loomesh.core.registration.mapping import resize_mask
 from loomesh.workflows.paths import ArtifactPaths
 from loomesh.workflows.textures import read_texture, write_texture
 

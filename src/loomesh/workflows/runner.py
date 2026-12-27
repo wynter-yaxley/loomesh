@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -148,11 +149,13 @@ def run_plan(task: Plan) -> dict[str, Any]:
                     raise ValueError(f"outside artifact: {output}")
                 check_distinct(p, target)
     state.mkdir(parents=True, exist_ok=True)
-    with exclusive(state / "writer.lock"):
-        return _run_locked(task, raw, state)
+    # The isolated interpreter can resolve its installation while the driver verifies inputs.
+    with exclusive(state / "writer.lock"), ThreadPoolExecutor(max_workers=1) as executor:
+        probe = executor.submit(_backend, False, task)
+        return _run_locked(task, raw, state, probe)
 
 
-def _run_locked(task, raw, state):
+def _run_locked(task, raw, state, probe):
     ap = task.paths
     old_manifest = read_current(ap.root)
     previous = old_manifest.get("stages", {})
@@ -169,10 +172,11 @@ def _run_locked(task, raw, state):
         "config": asdict(task.config),
         "stages": records,
     }
-    backends = {
-        external: _backend(external, task) for external in {s.operation.blender for s in task.stages}
-    }
     dependencies = source_digests(PACKAGE_DIR)
+    helpers = {s.name: dependencies(s.operation.script, s.flags) for s in task.stages}
+    backends = {False: probe.result()}
+    if any(s.operation.blender for s in task.stages):
+        backends[True] = _backend(True, task)
     pending = []
     try:
         for stage in task.stages:
@@ -183,7 +187,7 @@ def _run_locked(task, raw, state):
                 "stage": name,
                 "revision": op.revision,
                 "script": digest(PACKAGE_DIR / op.script),
-                "helpers": dependencies(op.script, stage.flags),
+                "helpers": helpers[name],
                 "backend": backends[op.blender],
                 "flags": list(stage.flags),
                 "outputs": stage.outputs,
