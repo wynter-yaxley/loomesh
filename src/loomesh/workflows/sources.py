@@ -1,16 +1,15 @@
 """Hash the package sources used by each stage without executing stage code."""
 
 import ast
+import hashlib
 from collections.abc import Callable, Iterator
 from functools import cache
 from importlib.util import resolve_name
 from pathlib import Path
 
-from loomesh.core.files import digest
 
-
-def _imports(source: Path, parent: str) -> Iterator[str]:
-    for node in ast.walk(ast.parse(source.read_bytes())):
+def _imports(source: bytes, parent: str) -> Iterator[str]:
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             yield from (a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -20,31 +19,34 @@ def _imports(source: Path, parent: str) -> Iterator[str]:
 
 
 def source_digests(package: Path) -> Callable[[str], dict[str, str]]:
-    """Index local package imports once per plan. Never reuse hashes across runs."""
+    return dependency_index(
+        {p.relative_to(package).as_posix(): p.read_bytes() for p in package.rglob("*.py")}
+    )
+
+
+def dependency_index(files: dict[str, bytes]) -> Callable[[str], dict[str, str]]:
+    """Resolve the same package-relative dependency set on disk and inside a wheel."""
     modules = {
-        "loomesh." + ".".join(p.relative_to(package).with_suffix("").parts).removesuffix(".__init__"): p
-        for p in package.rglob("*.py")
+        ("loomesh." + name[:-3].replace("/", ".")).removesuffix(".__init__"): name for name in files
     }
-    checksum = cache(digest)
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
 
     @cache
-    def dependencies(source: Path) -> set[Path]:
-        parent = ".".join(("loomesh", *source.parent.relative_to(package).parts))
-        paths = {modules[name] for name in _imports(source, parent) if name in modules}
-        # Python also runs package initializers on the way to a submodule.
-        if source.parent != package:
-            paths.add(source.parent / "__init__.py")
+    def dependencies(source: str) -> set[str]:
+        parent = ".".join(("loomesh", *Path(source).parent.parts))
+        paths = {modules[name] for name in _imports(files[source], parent) if name in modules}
+        paths.add(modules[parent])
         return paths
 
     def collect(script: str) -> dict[str, str]:
-        pending = [package / script]
+        pending = [script]
         visited = set()
         while pending:
             current = pending.pop()
             if current not in visited:
                 visited.add(current)
                 pending.extend(dependencies(current))
-        visited.discard(package / script)
-        return {p.relative_to(package).as_posix(): checksum(p) for p in sorted(visited)}
+        visited.discard(script)
+        return {name: hashes[name] for name in sorted(visited)}
 
     return collect

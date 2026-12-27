@@ -48,6 +48,7 @@ class ScanGrid:
     normal_u: np.ndarray
     normal_v: np.ndarray
     valid_mask: np.ndarray
+    measured_mask: np.ndarray
     measured_count: int
     filled_count: int
 
@@ -151,7 +152,7 @@ def _fill_scan_grid(maps, raw_valid):
     nv_map[good_n] /= n_len[good_n]
     nw_map[good_n] /= n_len[good_n]
 
-    return ScanGrid(height_map, nu_map, nv_map, valid_mask, int(raw_valid.sum()), hole_n)
+    return ScanGrid(height_map, nu_map, nv_map, valid_mask, raw_valid, int(raw_valid.sum()), hole_n)
 
 
 def normalize_percentiles(arr: np.ndarray, mask: np.ndarray, lo_p: float, hi_p: float) -> np.ndarray:

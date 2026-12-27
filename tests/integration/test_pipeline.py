@@ -353,3 +353,18 @@ def test_plan_constraints(inputs):
         task = plan(**inputs, targets=[target], config=PipelineConfig(denoise_cloth=True))
         display = next(s for s in task.stages if s.name == "display")
         assert flag in display.flags and len(display.outputs) == 1
+
+
+def test_selected_interpreter_identity(inputs, fake, monkeypatch):
+    with pytest.raises(FileNotFoundError):
+        run(plan(**inputs, python="absent-python-executable"))
+    calls = []
+
+    def probe(command, **kwargs):
+        calls.append(command[0])
+        return json.dumps(["other-version", {"pillow": "other"}])
+
+    monkeypatch.setattr(subprocess, "check_output", probe)
+    result = run(plan(**inputs, python="alternate"))
+    assert calls == ["alternate"]
+    assert result["stages"]["1"]["parameters"]["backend"]["pillow"] == "other"

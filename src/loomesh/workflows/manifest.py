@@ -12,7 +12,7 @@ from typing import Any
 
 from loomesh.core.files import digest as digest
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 def key_for(data: object) -> str:

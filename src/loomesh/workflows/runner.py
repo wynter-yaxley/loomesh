@@ -98,7 +98,7 @@ def _validate_report(stage, folder):
 
 
 def _backend(stage, task):
-    from importlib.metadata import PackageNotFoundError, version
+    from importlib.metadata import version
 
     if stage.blender:
         exe = shutil.which(task.blender)
@@ -107,16 +107,17 @@ def _backend(stage, task):
         stat = Path(exe).stat()
         return {"blender": key_for([exe, stat.st_size, stat.st_mtime_ns])}
 
-    def installed(library: str) -> str:
-        try:
-            return version(library)
-        except PackageNotFoundError:
-            return "unknown"
-
-    packages = {
-        lib: installed(lib) for lib in ("numpy", "scipy", "opencv-python", "rawpy", "matplotlib")
-    }
-    return {"python": key_for([task.python, sys.version]), **packages}
+    libraries = ("numpy", "scipy", "opencv-python", "rawpy", "matplotlib", "pillow")
+    if task.python == sys.executable:
+        runtime = sys.version
+        packages = {lib: version(lib) for lib in libraries}
+    else:
+        probe = (
+            "import sys,json\nfrom importlib.metadata import version\n"
+            "print(json.dumps([sys.version, {k:version(k) for k in sys.argv[1:]}]))"
+        )
+        runtime, packages = json.loads(subprocess.check_output([task.python, "-c", probe, *libraries]))
+    return {"python": key_for([task.python, runtime]), **packages}
 
 
 def run_plan(task: Plan, executor: Executor) -> dict[str, Any]:

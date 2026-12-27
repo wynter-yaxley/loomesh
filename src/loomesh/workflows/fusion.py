@@ -23,7 +23,7 @@ class Operation(NamedTuple):
 # Stage IDs remain stable in caches, standalone commands and historical evidence.
 OPERATIONS = {
     "1": Operation("prepare_photo", "step1_decode_dng.py", 2, source="dng", ply=""),
-    "2": Operation("prepare_scan", "step2_ply_features.py", source="ply"),
+    "2": Operation("prepare_scan", "step2_ply_features.py", 2, source="ply"),
     "3a": Operation("estimate_global_alignment", "step3_align_and_map.py", 4, ply=""),
     "3b": Operation("refine_and_colorize", "step3_finalize_and_map.py", 3),
     "4": Operation("render_scan_preview", "step4_render_3d.py", 2, blender=True, ply="colored_ply"),

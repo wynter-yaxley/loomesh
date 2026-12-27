@@ -10,7 +10,9 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.optimize import root
 
-from loomesh.manifest import digest, read_current
+from loomesh.workflows.fusion import OPERATIONS
+from loomesh.workflows.manifest import digest, key_for, read_current
+from loomesh.workflows.sources import dependency_index
 
 
 def _load(path: Path) -> dict:
@@ -73,37 +75,56 @@ def _profile(cache, samples):
         raise ValueError("invalid sample centers")
     col, row = xy.T
     with np.load(cache / "ply_maps.npz") as maps, np.load(cache / "flatten_surface.npz") as surface:
-        if not maps["valid_mask"][row, col].all():
+        if (
+            "measured_mask" not in maps
+            or not (maps["valid_mask"][row, col] & maps["measured_mask"][row, col]).all()
+        ):
             raise ValueError("unmeasured stitch sample")
         observed = maps["height_map"][row, col] - surface["f_full"][row, col]
     return observed, np.abs(observed - points[:, 2])
 
 
-def verify_run(folder: Path, inputs: dict, wheel: Path) -> dict:
-    """Bind stages to the wheel and re-hash every published output before reading it."""
+def _wheel_sources(wheel):
+    with zipfile.ZipFile(wheel) as archive:
+        files = {
+            name.removeprefix("loomesh/"): archive.read(name)
+            for name in archive.namelist()
+            if name.startswith("loomesh/") and name.endswith(".py")
+        }
+    helpers = dependency_index(files)
+    return {
+        key: (hashlib.sha256(files[op.script]).hexdigest(), helpers(op.script))
+        for key, op in OPERATIONS.items()
+        if op.script in files
+    }
+
+
+def _verify_stage(snapshot, name, stage, sources):
+    params = stage["parameters"]
+    if params["stage"] != name or (params["script"], params["helpers"]) != sources.get(name):
+        raise ValueError("stage script or dependencies differ from wheel")
+    if key_for(params) != stage["key"] or set(stage["outputs"]) != set(params["outputs"]):
+        raise ValueError("inconsistent stage manifest")
+    for path, sha in stage["outputs"].items():
+        if digest(snapshot / path) != sha:
+            raise ValueError("stale run output")
+
+
+def verify_run(folder: Path, inputs: dict, sources: dict) -> Path:
+    """Pin one published snapshot before verifying and measuring any output."""
     manifest = read_current(folder)
-    if manifest.get("inputs") != inputs:
-        raise ValueError("wrong raw pair")
+    run_id = manifest.get("run_id", "")
+    if len(run_id) != 32 or not run_id.isalnum() or manifest.get("inputs") != inputs:
+        raise ValueError("missing current snapshot or wrong raw pair")
+    snapshot = folder / ".loomesh/runs" / run_id
+    if _load(snapshot / "manifest.json") != manifest:
+        raise ValueError("snapshot mismatch")
     stages = manifest["stages"]
     if not {"1", "2", "3a", "3b", "5a", "5b", "6a", "6b"} <= stages.keys():
         raise ValueError("incomplete export")
-    with zipfile.ZipFile(wheel) as archive:
-        hashes = {
-            name: hashlib.sha256(archive.read(name)).hexdigest()
-            for name in archive.namelist()
-            if name.endswith(".py")
-        }
-    for stage in stages.values():
-        params = stage["parameters"]
-        if params["script"] not in hashes.values():
-            raise ValueError("stage script differs from wheel")
-        for name, sha in params["helpers"].items():
-            if hashes[f"loomesh/{name}.py"] != sha:
-                raise ValueError("helper differs from wheel")
-        for name, sha in stage["outputs"].items():
-            if digest(folder / name) != sha:
-                raise ValueError("stale run output")
-    return manifest
+    for name, stage in stages.items():
+        _verify_stage(snapshot, name, stage, sources)
+    return snapshot
 
 
 def compare_baseline(folder: Path, reference: Path) -> dict:
@@ -140,12 +161,19 @@ def _observe(folder, capture):
     return heights, good and all(0 <= v <= capture["limits"][k] for k, v in metrics.items())
 
 
+def _repeat_ranges(profiles):
+    if any(len(p) < 2 for p in profiles.values()):
+        return []
+    return [float(np.ptp(np.stack(p), axis=0).max()) for p in profiles.values()]
+
+
 def evaluate(data: dict) -> dict:
     """Report rejected captures by group. A rejected or missing run cannot count as a pass."""
     check_inventory(data["captures"])
     wheel = Path(data["wheel"])
     if digest(wheel) != data["sha256"]:
         raise ValueError("candidate mismatch")
+    sources = _wheel_sources(wheel)
     groups = defaultdict(list)
     profiles = defaultdict(list)
     for c in data["captures"]:
@@ -153,11 +181,11 @@ def evaluate(data: dict) -> dict:
         ok = False
         if c.get("folder"):
             folder = Path(c["folder"])
-            verify_run(folder, c["inputs"], wheel)
-            profile, ok = _observe(folder, c)
+            snapshot = verify_run(folder, c["inputs"], sources)
+            profile, ok = _observe(snapshot, c)
             profiles[c["work"], c["profile_id"]].append(profile)
         groups[group].append(ok)
     for group, results in groups.items():
         print(group, "n", len(results), "failure_fraction", results.count(False) / len(results))
-    ranges = [float(np.ptp(np.stack(p), axis=0).max()) for p in profiles.values() if len(p) > 1]
+    ranges = _repeat_ranges(profiles)
     return {"passed": all(all(values) for values in groups.values()), "repeat_ranges_mm": ranges}

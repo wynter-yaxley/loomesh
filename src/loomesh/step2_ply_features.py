@@ -84,6 +84,7 @@ def _save_artifacts(
         height_hp=features.height_hp,
         normal_hf=features.normal_hf,
         valid_mask=grid.valid_mask,
+        measured_mask=grid.measured_mask,
         inner_mask=features.inner_mask,
         ply_feat=features.response,
     )
