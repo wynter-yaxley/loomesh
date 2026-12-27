@@ -1,10 +1,10 @@
 """Read and validate the shared photo and scan inputs for both registration stages."""
 
-import cv2
 import numpy as np
 
 from loomesh.core.registration.matching import scan_interior
 from loomesh.workflows.paths import ArtifactPaths
+from loomesh.workflows.textures import read_bgr
 
 
 def load_alignment_inputs(paths: ArtifactPaths) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -17,7 +17,7 @@ def load_alignment_inputs(paths: ArtifactPaths) -> tuple[np.ndarray, np.ndarray,
 
 
 def load_srgb(paths: ArtifactPaths) -> np.ndarray:
-    bgr = cv2.imread(str(paths.dng_srgb))
-    if bgr is None:
-        raise ValueError("Cannot read the sRGB photograph")
-    return bgr
+    try:
+        return read_bgr(paths.dng_srgb)
+    except (OSError, ValueError) as error:
+        raise ValueError("Cannot read the sRGB photograph") from error

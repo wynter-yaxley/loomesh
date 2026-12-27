@@ -17,6 +17,7 @@ from loomesh.core.registration.matching import (
     project_to_scan,
 )
 from loomesh.workflows.paths import ArtifactPaths
+from loomesh.workflows.textures import write_bgr
 
 
 def _overlay(bgr, ply_edge_map, thr=0.14):
@@ -94,7 +95,7 @@ def render_coarse_preview(
         cv2.LINE_AA,
     )
 
-    cv2.imwrite(str(path), canvas)
+    write_bgr(path, canvas)
 
 
 def _label_final(canvas, metrics):
@@ -234,8 +235,8 @@ def render_alignment_preview(
         scan, reference, corrected, alignment.corrected.solid, corrected, 60
     )
     _label_final(canvas, alignment.metrics)
-    cv2.imwrite(str(paths.align_check), canvas)
+    write_bgr(paths.align_check, canvas)
     regions = [
         (f"Detail {i}", *box) for i, box in enumerate(detail_boxes(alignment.corrected.solid, 4), 1)
     ]
-    cv2.imwrite(str(paths.closeup_check), _closeups(panels, regions, scan, alignment, spacing))
+    write_bgr(paths.closeup_check, _closeups(panels, regions, scan, alignment, spacing))

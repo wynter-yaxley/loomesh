@@ -8,9 +8,9 @@ from loomesh.core.registration.matching import (
     PhotoFeatures,
     ScanFeatures,
     displace_features,
+    masked_ncc,
     project_to_scan,
 )
-from loomesh.core.registration.refinement import _ncc_score
 
 
 def _flow(ply_sub, warped_mix_homog):
@@ -69,7 +69,7 @@ def _signed_flow(ply_sub, warped_mix_homog, inner_clean):
 
     def score(sign):
         warped = displace_features(warped_mix_homog, grid_x + sign * flow_dx, grid_y + sign * flow_dy)
-        return _ncc_score(ply_sub, warped, inner_clean)
+        return masked_ncc(ply_sub, warped, inner_clean)
 
     sign = max((1, -1), key=score)
     return grid_x, grid_y, sign * flow_dx, sign * flow_dy
@@ -104,18 +104,18 @@ def compare_diagnostic_flow(
 
     emb_union = ((ply_sub > 0.12) | (warped_feat_homog > 0.12) | (warped_feat_flow > 0.12)) & inner_clean
     metrics = {
-        "homog_inner_solid": _ncc_score(ply_sub, warped_feat_homog, inner_clean),
-        "flow_inner_solid": _ncc_score(ply_sub, warped_feat_flow, inner_clean),
-        "homog_inner_mix": _ncc_score(ply_sub, warped_mix_homog, inner_clean),
-        "flow_inner_mix": _ncc_score(ply_sub, warped_mix_flow, inner_clean),
-        "homog_inner_edge": _ncc_score(ply_sub, warped_edge_homog, inner_clean),
-        "flow_inner_edge": _ncc_score(ply_sub, warped_edge_flow, inner_clean),
-        "homog_emb_solid": _ncc_score(ply_sub, warped_feat_homog, emb_union),
-        "flow_emb_solid": _ncc_score(ply_sub, warped_feat_flow, emb_union),
-        "homog_emb_mix": _ncc_score(ply_sub, warped_mix_homog, emb_union),
-        "flow_emb_mix": _ncc_score(ply_sub, warped_mix_flow, emb_union),
-        "homog_emb_edge": _ncc_score(ply_sub, warped_edge_homog, emb_union),
-        "flow_emb_edge": _ncc_score(ply_sub, warped_edge_flow, emb_union),
+        "homog_inner_solid": masked_ncc(ply_sub, warped_feat_homog, inner_clean),
+        "flow_inner_solid": masked_ncc(ply_sub, warped_feat_flow, inner_clean),
+        "homog_inner_mix": masked_ncc(ply_sub, warped_mix_homog, inner_clean),
+        "flow_inner_mix": masked_ncc(ply_sub, warped_mix_flow, inner_clean),
+        "homog_inner_edge": masked_ncc(ply_sub, warped_edge_homog, inner_clean),
+        "flow_inner_edge": masked_ncc(ply_sub, warped_edge_flow, inner_clean),
+        "homog_emb_solid": masked_ncc(ply_sub, warped_feat_homog, emb_union),
+        "flow_emb_solid": masked_ncc(ply_sub, warped_feat_flow, emb_union),
+        "homog_emb_mix": masked_ncc(ply_sub, warped_mix_homog, emb_union),
+        "flow_emb_mix": masked_ncc(ply_sub, warped_mix_flow, emb_union),
+        "homog_emb_edge": masked_ncc(ply_sub, warped_edge_homog, emb_union),
+        "flow_emb_edge": masked_ncc(ply_sub, warped_edge_flow, emb_union),
         "flow_mag_mean_emb": float(mag[emb_union].mean()),
         "flow_mag_p95_emb": float(np.percentile(mag[emb_union], 95)),
         "flow_mag_max": float(mag.max()),

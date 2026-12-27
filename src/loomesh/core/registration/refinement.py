@@ -4,18 +4,7 @@ import cv2
 import numpy as np
 
 from loomesh.core.registration.homography import check_homography, refine_affine, resize_transform
-from loomesh.core.registration.matching import PhotoFeatures, ScanFeatures, project_to_scan
-
-
-def _ncc_score(a, b, mask):
-    va = a[mask].astype(np.float64)
-    vb = b[mask].astype(np.float64)
-    va = va - va.mean()
-    vb = vb - vb.mean()
-    denom = np.linalg.norm(va) * np.linalg.norm(vb)
-    if denom < 1e-12:
-        return 0.0
-    return float(np.dot(va, vb) / denom)
+from loomesh.core.registration.matching import PhotoFeatures, ScanFeatures, masked_ncc, project_to_scan
 
 
 def _refine_pyramid(ply_f, dng_f, dng_feat, H_start, scale, label):
@@ -99,11 +88,11 @@ def _evaluate_projection(H, name, scan, photo):
         ).astype(bool)
         & inner_clean
     )
-    n_solid = _ncc_score(ply_sub, w_s, inner_clean)
-    n_mix = _ncc_score(ply_sub, w_m, inner_clean)
-    n_edge = _ncc_score(ply_sub, w_e, inner_clean)
-    n_emb_mix = _ncc_score(ply_sub, w_m, emb)
-    n_emb_edge = _ncc_score(ply_sub, w_e, emb)
+    n_solid = masked_ncc(ply_sub, w_s, inner_clean)
+    n_mix = masked_ncc(ply_sub, w_m, inner_clean)
+    n_edge = masked_ncc(ply_sub, w_e, inner_clean)
+    n_emb_mix = masked_ncc(ply_sub, w_m, emb)
+    n_emb_edge = masked_ncc(ply_sub, w_e, emb)
     print(
         f"[Eval {name}] inner: solid={n_solid:.4f} mix={n_mix:.4f} edge={n_edge:.4f} | emb: mix={n_emb_mix:.4f} edge={n_emb_edge:.4f}",
         flush=True,

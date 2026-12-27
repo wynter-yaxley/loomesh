@@ -20,6 +20,7 @@ from loomesh.core.imaging.radiometry import (
     supports_gainmap,
 )
 from loomesh.workflows.paths import ArtifactPaths
+from loomesh.workflows.textures import write_bgr
 
 
 def decode_dng_rawpy(dng_path: Path, linear_path: Path | None = None) -> tuple[np.ndarray, dict]:
@@ -164,7 +165,7 @@ def save_visualization(srgb_u8: np.ndarray, feat: np.ndarray, feat_info: dict, o
     mid = np.hstack([crop_left, crop_right])
     bot = np.hstack([detail_left, detail_right])
     canvas = np.vstack([top, mid, bot])
-    cv2.imwrite(str(out_path), cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
+    write_bgr(out_path, cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
 
 
 def prepare_photo(ap: ArtifactPaths) -> None:
@@ -176,7 +177,7 @@ def prepare_photo(ap: ArtifactPaths) -> None:
     vis_path = ap.dng_feat_vis
 
     srgb_u8, color_stats = decode_dng(dng_path, ap.dng_linear)
-    cv2.imwrite(str(srgb_path), cv2.cvtColor(srgb_u8, cv2.COLOR_RGB2BGR))
+    write_bgr(srgb_path, cv2.cvtColor(srgb_u8, cv2.COLOR_RGB2BGR))
     print("[save]", srgb_path, srgb_u8.shape)
     print("[stats]", json.dumps(color_stats, indent=2))
 
