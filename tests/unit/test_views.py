@@ -31,3 +31,13 @@ def test_preview_selects_color_and_ignores_outer_relief():
     points, _ = relief_points(feature, inner, bounds, 0.5)
     np.testing.assert_array_equal(points, [[0.0, 0.0, 0.5]])
     np.testing.assert_array_equal(smooth_2d_box(feature, 0), feature)
+
+
+def test_render_focus_descends_from_top_of_scan():
+    # Top three rows are the only relief, enough samples for the actual fallback.
+    feature = np.zeros((100, 20))
+    feature[:3] = 1
+    bounds = {"u_min": -5.0, "v_min": -26.25, "v_max": 23.25, "mm_per_px": 0.5}
+    points, _ = relief_points(feature, np.ones_like(feature, dtype=bool), bounds, 0.75)
+    assert len(points) == 60
+    np.testing.assert_array_equal(points[[0, -1]], [[-5, 23.25, 0.75], [4.5, 22.25, 0.75]])

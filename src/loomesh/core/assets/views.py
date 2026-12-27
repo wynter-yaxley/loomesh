@@ -17,7 +17,7 @@ def relief_points(
     threshold = float(np.nanpercentile(feature[inner], 97))
     rows, cols = np.where(inner & (feature >= threshold))
     u = bounds["u_min"] + cols * bounds["mm_per_px"]
-    v = bounds["v_min"] + rows * bounds["mm_per_px"]
+    v = bounds["v_max"] - rows * bounds["mm_per_px"]
     return np.column_stack((u, v, np.full_like(u, z_mm))), threshold
 
 

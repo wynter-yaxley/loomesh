@@ -26,7 +26,7 @@ OPERATIONS = {
     "2": Operation("prepare_scan", "step2_ply_features.py", source="ply"),
     "3a": Operation("estimate_global_alignment", "step3_align_and_map.py", 4, ply=""),
     "3b": Operation("refine_and_colorize", "step3_finalize_and_map.py", 3),
-    "4": Operation("render_scan_preview", "step4_render_3d.py", blender=True, ply="colored_ply"),
+    "4": Operation("render_scan_preview", "step4_render_3d.py", 2, blender=True, ply="colored_ply"),
     "5a": Operation("bake_surface_assets", "step5_build_glb_assets.py", 3),
     "6a": Operation("flatten_surface", "step6_flatten_cloth.py", 3),
     "display": Operation("prepare_display_textures", "step_display.py"),
