@@ -7,7 +7,7 @@ from hypothesis import strategies as st
 from loomesh.core.registration.mapping import (
     bilinear_sample_f32,
     bilinear_sample_rgb_u8,
-    map_ply_grid_to_dng,
+    map_scan_grid_to_image,
 )
 
 
@@ -52,7 +52,7 @@ def test_affine_registration_and_color():
     row, col = np.indices((20, 20), dtype="f4")
     a = np.array([1.5, 5.25, 12.0, 15.5])
     b = np.array([3.5, 11.5, 10.5, 8.0])
-    x, y = map_ply_grid_to_dng(a, b, row / 4, -col / 8, h)
+    x, y = map_scan_grid_to_image(a, b, row / 4, -col / 8, h)
     expected_x, expected_y = truth(a + b / 4, b - a / 8)
     np.testing.assert_allclose([x, y], [expected_x, expected_y], atol=1e-5, rtol=0)
     r, c = np.indices((100, 100))

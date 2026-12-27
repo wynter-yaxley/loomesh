@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from loomesh.core.registration.mapping import map_ply_grid_to_dng, sample_photo, selected_flow
+from loomesh.core.registration.mapping import map_scan_grid_to_image, sample_photo, selected_flow
 
 
 def test_flow_homography_order():
@@ -12,7 +12,7 @@ def test_flow_homography_order():
     col, row = np.array([0.0, 2.5, 10.0, 15.0]), np.array([1.0, 5.0, 11.5, 7.0])
     p = np.column_stack((col + 0.25 * row, row + 0.125 * col, np.ones(4))) @ H.T
     target = p[:, :2] / p[:, 2:]
-    coords = map_ply_grid_to_dng(col, row, dx, dy, H)
+    coords = map_scan_grid_to_image(col, row, dx, dy, H)
     np.testing.assert_allclose(np.column_stack(coords), target, rtol=0, atol=1e-5)
     colors, valid = sample_photo(rgb, col, row, dx, dy, H)
     values, mask = sample_photo(x + y, col, row, dx, dy, H)

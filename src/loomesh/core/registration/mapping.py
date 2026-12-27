@@ -104,7 +104,3 @@ def selected_flow(alignment: dict, shape: tuple[int, int]) -> tuple[np.ndarray, 
     if dx.shape != shape or dy.shape != shape:
         raise ValueError("incompatible flow grid")
     return dx, dy
-
-
-# Compatibility for existing consumers of the file-oriented name.
-map_ply_grid_to_dng = map_scan_grid_to_image
