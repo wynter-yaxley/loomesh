@@ -31,6 +31,8 @@ LooMesh is an open-source digitization pipeline that fuses industrial **3D geome
 
 Requires **Python ≥ 3.10**. Only `--render` and the default Blender asset backend require **Blender** on `PATH` or via `BLENDER_BIN`.
 
+The [minimum dependency set](ci/minimum.txt) is exercised in CI. An alternate `--python` must have the same LooMesh sources installed. It runs in isolated mode.
+
 ```bash
 git clone https://github.com/wynter-yaxley/loomesh.git
 cd loomesh

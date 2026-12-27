@@ -31,6 +31,8 @@ LooMesh 是一套面向刺绣与传统纺织类文化遗产的开源三维数字
 
 需要 **Python ≥ 3.10**。仅 `--render` 和默认的 Blender 资产后端需要 **Blender**，可通过 `BLENDER_BIN` 或 `PATH` 指定。
 
+CI 验证[最低依赖组合](ci/minimum.txt)。指定其他 `--python` 时，该环境需安装同源码的 LooMesh，阶段以隔离模式运行。
+
 ```bash
 git clone https://github.com/wynter-yaxley/loomesh.git
 cd loomesh

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import venv
 import zipfile
+from email.parser import BytesParser
 from importlib.metadata import version
 
 import numpy as np
@@ -41,12 +42,28 @@ def test_sdist_wheel_install(installs):
     assert installs[1][0].is_file()
 
 
+def _check_minimum(requirements):
+    pins = (ROOT / "ci/minimum.txt").read_text(encoding="utf8").splitlines()
+    expected = {line.replace("==", ">=") for line in pins if line and not line.startswith("#")}
+    direct = {item.replace(" ", "") for item in requirements if "extra==" not in item.replace(" ", "")}
+    if direct != expected:
+        raise ValueError(f"minimum dependencies disagree with built wheel: {direct ^ expected}")
+
+
+def test_minimum_drift():
+    with pytest.raises(ValueError, match="minimum"):
+        _check_minimum(["numpy>=0"])
+
+
 def verify_install(tmp_path):
     (wheel,) = tmp_path.glob("*.whl")
     check_public(wheel)
     # A stale build tree can put deleted modules back into a wheel.
     with zipfile.ZipFile(wheel) as archive:
         modules = {n for n in archive.namelist() if n.endswith(".py")}
+        metadata = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+        declared = BytesParser().parsebytes(archive.read(metadata)).get_all("Requires-Dist")
+        _check_minimum(declared)
     assert modules == {
         p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src/loomesh").rglob("*.py")
     }
@@ -81,13 +98,16 @@ assert loomesh.__version__ == '{version("loomesh")}'
 def test_sdist_to_wheel(installs):
     outputs = []
     for cli, wheel in installs:
-        # Drive the second wheel through the first interpreter without injecting its site-packages.
-        interpreter = installs[0][0].with_name("python.exe" if os.name == "nt" else "python")
+        # The first CLI drives both Python installations. Verify each produces the same scan.
+        interpreter = cli.with_name("python.exe" if os.name == "nt" else "python")
         args = ["--python", str(interpreter)] if cli != installs[0][0] else []
         folder = wheel.parent / "synthetic run"
         make_pair(folder)
         subprocess.run(
-            [cli, *args, "--artifact-dir", folder, "--flatten-ply"], cwd=folder, check=True, timeout=300
+            [installs[0][0], *args, "--artifact-dir", folder, "--flatten-ply"],
+            cwd=folder,
+            check=True,
+            timeout=300,
         )
         report = json.loads((folder / ".loomesh/current.json").read_bytes())
         assert set(report["stages"]) == {"1", "2", "3a", "3b", "6a"}
