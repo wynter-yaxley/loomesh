@@ -67,8 +67,6 @@ select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM", "C4", "PERF", "NPY", "RU
 
 [tool.pyright]
 include = ["src/loomesh"]
-# Scientific scripts use optional Blender bindings. They still receive full Ruff checks.
-exclude = ["src/loomesh/step*.py"]
 pythonVersion = "3.10"
 typeCheckingMode = "standard"
 

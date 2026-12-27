@@ -27,6 +27,8 @@ def test_layers_are_acyclic():
         {"geometry": "from . import cli", "cli": ""},
         {"a": "from .b import x", "b": "import loomesh.a"},
         {"warp": "import bpy"},
+        {"geometry": "from loomesh.applications.cli import main", "applications.cli": ""},
+        {"core.geometry": "from tools import workload"},
         {"core.geometry": "from .scan import project", "core.scan": ""},
         {"step_display": "from .step_portable import main", "step_portable": ""},
         {"core.math": "from ..workflows import run", "workflows.run": ""},
@@ -79,11 +81,24 @@ def test_private_sdist_rejected(tmp_path):
 
 def test_repository_filenames():
     check_filenames(tracked_paths())
-    check_filenames(["src/loomesh/core/__init__.py", "tests/unit/test_new.py", "docs/test-plan.md"])
+    check_filenames(
+        [
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "tests/unit/support.py",
+            "src/loomesh/core/step_size.py",
+            "src/loomesh/core/__init__.py",
+            "tests/unit/test_new.py",
+            "docs/test-plan.md",
+        ]
+    )
     for path in (
         "src/loomesh/step7_bake.py",
         "src/loomesh/core/align_final.py",
         "src/loomesh/core/utils.py",
+        "src/loomesh/core/utils/geometry.py",
+        "src/loomesh/core/v2.py",
+        "src/loomesh/core/geometry_v2.py",
         "src/loomesh/alignment.py",
         "src/loomesh/feature/scan.py",
         "tests/unit/new_test.py",

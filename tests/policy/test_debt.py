@@ -37,3 +37,5 @@ def test_structure_metrics():
     assert metrics(path, "x = 1\n" * 501, {}) == {f"{path}:module": 501}
     with pytest.raises(ValueError, match="untyped"):
         metrics("src/loomesh/core.py", program, {})
+    with pytest.raises(ValueError, match="untyped"):
+        metrics("src/loomesh/step1_decode_dng.py", "def main(): pass", {})

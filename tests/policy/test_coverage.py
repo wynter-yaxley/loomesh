@@ -23,7 +23,11 @@ def test_coverage_gate():
     assert {"step3_align_and_map.py", "step3_finalize_and_map.py"} <= set(STAGES)
     assert {"step_display.py", "step_portable.py"} <= set(STAGES)
     data = {
-        "src/loomesh/" + n: {"summary": {"covered_lines": 25, "num_statements": 100}} for n in STAGES
+        "src/loomesh/" + n: {
+            "functions": {"main": {"executed_lines": [18]}},
+            "summary": {"covered_lines": 25, "num_statements": 100},
+        }
+        for n in STAGES
     }
     stage_coverage(data)
     for path, evidence in data.items():
@@ -32,3 +36,7 @@ def test_coverage_gate():
             stage_coverage(data)
         assert path.split("/")[-1] in str(error.value)
         evidence["summary"]["covered_lines"] = 25
+        evidence["functions"]["main"]["executed_lines"] = []
+        with pytest.raises(ValueError, match="subprocess"):
+            stage_coverage(data)
+        evidence["functions"]["main"]["executed_lines"] = [18]

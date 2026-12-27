@@ -77,7 +77,7 @@ def metrics(path, source, complexities):
 
 
 def public_api(path, name, fn):
-    if not path.startswith("src/loomesh/") or Path(path).name.startswith("step"):
+    if not path.startswith("src/loomesh/"):
         return False
     if fn.name.startswith("_") or ("." in name and not name[0].isupper()):
         return False

@@ -1,6 +1,6 @@
 import pytest
 
-from tools.quality import fingerprint, matrix, required_cases, verify, verify_all
+from tools.quality import _test_modules, fingerprint, matrix, required_cases, verify, verify_all
 from tools.quality import test_evidence as read_cases
 
 
@@ -38,11 +38,11 @@ def test_required_evidence(tmp_path):
         with pytest.raises(ValueError):
             verify([{**rows[0], field: bad}, *rows[1:]], jobs, "abcd")
     xml = tmp_path / "test.xml"
-    case = '<testcase classname="small" name="probe">{}</testcase>'
+    case = '<testcase classname="tests.policy.test_evidence" name="test_required_evidence">{}</testcase>'
     for inner in ("", case.format("") * 2, case.format("<skipped/>"), case.format("<error/>")):
         xml.write_text(f"<testsuite>{inner}</testsuite>")
         with pytest.raises(ValueError):
-            read_cases(xml, [("ID", "probe")])
+            read_cases(xml, [("ID", "test_required_evidence")])
     xml.write_text(f"<testsuite>{case.format('')}</testsuite>")
     with pytest.raises(ValueError, match="missing"):
         read_cases(xml, [("ID", "other")])
@@ -57,9 +57,15 @@ def test_m3_evidence_cannot_omit_any_group(tmp_path):
     }
     assert ids <= set(dict(catalog))
     xml = tmp_path / "incomplete.xml"
+    fake = "".join(f'<testcase classname="tests.unrelated" name="{name}"/>' for _, name in catalog)
+    xml.write_text(f"<testsuite>{fake}</testsuite>")
+    with pytest.raises(ValueError, match="missing"):
+        read_cases(xml, catalog)
     for missing in sorted(ids):
         rows = "".join(
-            f'<testcase classname="suite" name="{name}"/>' for key, name in catalog if key != missing
+            f'<testcase classname="{_test_modules()[name]}" name="{name}"/>'
+            for key, name in catalog
+            if key != missing
         )
         xml.write_text(f"<testsuite>{rows}</testsuite>")
         with pytest.raises(ValueError, match=dict(catalog)[missing]):
@@ -141,7 +147,9 @@ def test_m5_and_benchmarks_require_all_evidence(tmp_path):
         cases = required_cases(group)
         for missing in ids:
             rows = "".join(
-                f'<testcase classname="suite" name="{name}"/>' for key, name in cases if key != missing
+                f'<testcase classname="{_test_modules()[name]}" name="{name}"/>'
+                for key, name in cases
+                if key != missing
             )
             xml.write_text(f"<testsuite>{rows}</testsuite>")
             with pytest.raises(ValueError, match=dict(cases)[missing]):

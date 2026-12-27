@@ -525,6 +525,30 @@
       "acceptance": "独立进程成功完成四视角彩色网格渲染，并校验输出图像"
     },
     {
+      "milestone": "M5.8",
+      "suite": "policy",
+      "id": "EVID-01",
+      "test": "test_controlled_evidence_rejects_missing_and_stale_results",
+      "fixture": "真实调度生成的合成成功快照和候选源码归档",
+      "acceptance": "拒绝缺失依赖、快照损坏和不完整的逐件复测，不使用常用目录替代快照"
+    },
+    {
+      "milestone": "M5.8",
+      "suite": "policy",
+      "id": "EVID-02",
+      "test": "test_interpolated_grid_is_not_an_observation",
+      "fixture": "有效但无顶点的补洞位置",
+      "acceptance": "受控剖面拒绝补洞像素"
+    },
+    {
+      "milestone": "M5.8",
+      "suite": "integration",
+      "id": "REG-04",
+      "test": "test_automatic_local_color_registration",
+      "fixture": "解析非刚性剪切、独立地标和坐标色条",
+      "acceptance": "自动全局定位、NCC、RBF 和 PLY 写色。P95 小于 1 px 且低于纯 H 的一半，色条偏差不超过 1.6 码值"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",

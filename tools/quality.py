@@ -7,14 +7,15 @@ import os
 import re
 import sys
 import zipfile
+from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5", "M5.5-A", "M5.75"}
+ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5", "M5.5-A", "M5.75", "M5.8"}
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 55, "bench": 3, "blender": 3, "private": 2}
+MINIMUM_CASES = {"core": 58, "bench": 3, "blender": 3, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 
 
@@ -73,12 +74,28 @@ def required_cases(group="core"):
     return groups[group]
 
 
+@cache
+def _test_modules():
+    modules = {}
+    for path in (ROOT / "tests").rglob("test_*.py"):
+        module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
+        for node in ast.parse(path.read_bytes()).body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                if node.name in modules:
+                    raise ValueError(f"ambiguous test name: {node.name}")
+                modules[node.name] = module
+    return modules
+
+
 def test_evidence(xml, required):
     cases = ET.parse(xml).findall(".//testcase")
     identities = [(c.attrib["classname"], c.attrib["name"]) for c in cases]
     if not identities or len(identities) != len(set(identities)):
         raise ValueError("empty or duplicated test evidence")
-    actual = {name.split("[")[0] for _, name in identities}
+    modules = _test_modules()
+    actual = {
+        name.split("[")[0] for module, name in identities if modules.get(name.split("[")[0]) == module
+    }
     missing = {name for _, name in required} - actual
     if missing or any(c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")):
         raise ValueError(f"missing {sorted(missing)} or non-passing cases")
@@ -127,10 +144,9 @@ def verify(results, jobs, sha):
 def external_identities(group, cases):
     """Bind each required external test to its unique module without importing its dependencies."""
     names = [
-        (f"tests.{group}.{path.stem}", node.name)
-        for path in (ROOT / "tests" / group).glob("test_*.py")
-        for node in ast.parse(path.read_bytes()).body
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+        (module, name)
+        for name, module in _test_modules().items()
+        if module.startswith(f"tests.{group}.")
     ]
     if sorted(name for _, name in names) != sorted(name for _, name in cases):
         raise ValueError("external source and catalog disagree")

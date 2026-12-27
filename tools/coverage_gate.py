@@ -7,7 +7,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BLENDER_EXPORT = "src/loomesh/applications/blender.py"
+BLENDER_PREVIEW = "src/loomesh/applications/render_scan.py"
+BLENDER_STEPS = (
+    "step4_render_3d.py",
+    "step5_pack_and_verify_glb.py",
+    "step6_pack_and_verify_flat_glb.py",
+)
 STAGES = (
+    "step1_decode_dng.py",
     "step2_ply_features.py",
     "step3_align_and_map.py",
     "step3_finalize_and_map.py",
@@ -37,8 +44,6 @@ def diff_lines(diff):
 def checked_hits(files, changes, added):
     hit, total = 0, 0
     for path, lines in changes.items():
-        if Path(path).name.startswith("step"):
-            continue
         data = files[path]
         covered = len(lines.intersection(data["executed_lines"]))
         hit += covered
@@ -51,10 +56,14 @@ def checked_hits(files, changes, added):
     return hit, total
 
 
-def stage_coverage(files):
-    for name in STAGES:
-        summary = files["src/loomesh/" + name]["summary"]
-        if summary["covered_lines"] < 0.25 * summary["num_statements"] or summary["covered_lines"] <= 0:
+def stage_coverage(files, stages=STAGES):
+    for name in stages:
+        data = files["src/loomesh/" + name]
+        summary = data["summary"]
+        if (
+            summary["covered_lines"] < 0.25 * summary["num_statements"]
+            or not data["functions"]["main"]["executed_lines"]
+        ):
             raise ValueError(f"missing subprocess coverage: {name}")
 
 
@@ -76,8 +85,9 @@ def measure(base):
 
         changes = diff_lines(diff("-U0", "--diff-filter=AM"))
         added = set(diff("--name-only", "--diff-filter=A").splitlines())
-    # This adapter runs only in Blender. The export suite measures it in both real processes.
-    changes.pop(BLENDER_EXPORT, None)
+    # These files are measured by Blender's embedded interpreter and gated there.
+    for path in (BLENDER_EXPORT, BLENDER_PREVIEW, *("src/loomesh/" + name for name in BLENDER_STEPS)):
+        changes.pop(path, None)
     hit, total = checked_hits(files, changes, added)
     summary = report["totals"]
     return {

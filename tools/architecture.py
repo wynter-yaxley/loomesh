@@ -42,7 +42,25 @@ PUBLIC_ROOT = {
 }
 FOUNDATIONS = {"core.contracts", "core.files", "core.geometry", "core.filters", "core.io_ply"}
 LAYERS = {"core": 0, "workflows": 1, "applications": 2}
-TEXT_FILES = {".gitattributes", ".gitignore", "README.md", "README.zh-CN.md", "LICENSE"}
+TEXT_FILES = {
+    ".gitattributes",
+    ".gitignore",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "CODE_OF_CONDUCT.md",
+}
+
+
+def _placeholder(part):
+    return any(
+        token in {"utils", "misc", "new", "final", "pro", "backup", "tmp"}
+        or re.fullmatch(r"v[0-9]+", token)
+        for token in part.split("_")
+    )
 
 
 def _python_name(path):
@@ -56,13 +74,14 @@ def _python_name(path):
         return (
             path.stem.startswith("test_")
             or path.name in {"conftest.py", "__init__.py"}
-            or path.as_posix() == "tests/blender/probe.py"
+            or path.stem in {"support", "fixtures", "probe"}
+            or path.stem.endswith("_probe")
         )
-    if set(path.stem.split("_")) & {"utils", "misc", "new", "final", "pro", "backup", "tmp"}:
+    if any(_placeholder(part) for part in (*path.parts[:-1], path.stem)):
         return False
     if path.parent.as_posix() == "src/loomesh":
         return path.stem in PUBLIC_ROOT | ENTRY_POINTS
-    if path.stem.startswith("step"):
+    if re.match(r"step_?\d", path.stem):
         return False
     return path.parts[:2] != ("src", "loomesh") or path.parts[2] in LAYERS
 
@@ -121,6 +140,8 @@ def _resolve(module, modules):
 def _check_import(name, module):
     layer = name.split(".")[0]
     base = module.split(".")[0]
+    if base in {"tools", "tests"}:
+        raise ValueError(f"{name} imports {module}")
     if layer in {"core", "geometry", "warp", "io_ply", "contracts", "paths"} and base in {
         "bpy",
         "torch",
@@ -136,14 +157,17 @@ def _check_edge(name, dep):
     origin, target = name.split(".")[0], dep.split(".")[0]
     if name in FOUNDATIONS and dep not in FOUNDATIONS:
         raise ValueError(f"foundation {name} imports {dep}")
-    if name in ENTRY_POINTS and dep in ENTRY_POINTS:
+    if dep in ENTRY_POINTS:
         raise ValueError(f"entry point {name} imports {dep}")
     if origin in LAYERS:
         if target == "pipeline" and origin == "applications":
             return
         if LAYERS.get(target, 3) > LAYERS[origin]:
             raise ValueError(f"{name} imports higher-level {dep}")
-    elif origin in {"contracts", "geometry", "warp", "io_ply", "paths"} and target == "cli":
+    elif origin not in ENTRY_POINTS | {"cli", "run_pipeline", "options"} and target in {
+        "cli",
+        "applications",
+    }:
         raise ValueError(f"{name} imports higher-level {dep}")
 
 
