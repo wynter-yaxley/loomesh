@@ -130,6 +130,7 @@ def test_required_m4_suites(tmp_path):
         with pytest.raises(ValueError, match="missing"):
             read_cases(xml, cases)
         xml.write_text("<testsuite>" + "".join(items) + "</testsuite>")
+        xml.with_suffix(".collected.json").write_text(json.dumps([pair for _, pair in cases]))
         rows.append(summary(group, cases, read_cases(xml, cases)[1]))
     states = ["success"] * 7
     verify_all(rows, jobs, "new", states)
@@ -166,3 +167,13 @@ def test_m5_and_benchmarks_require_all_evidence(tmp_path):
             xml.write_text(f"<testsuite>{rows}</testsuite>")
             with pytest.raises(ValueError, match=re.escape(dict(cases)[missing][1])):
                 read_cases(xml, cases)
+
+
+def test_collection_cannot_lose_uncatalogued_test(tmp_path):
+    xml = tmp_path / "core.xml"
+    xml.write_text('<testsuite><testcase classname="tests.synthetic" name="test_a"/></testsuite>')
+    required = [("ID", ("tests.synthetic", "test_a"))]
+    captured = [["tests.synthetic", "test_a"], ["tests.synthetic", "test_b[1]"]]
+    xml.with_suffix(".collected.json").write_text(json.dumps(captured))
+    with pytest.raises(ValueError, match="collection"):
+        read_cases(xml, required)

@@ -72,6 +72,11 @@ def dependency_index(files: dict[str, bytes]) -> Callable[[str, tuple[str, ...]]
                 if current == "applications/stages/flatten_surface.py" and "--ply-only" in flags:
                     # This import is local to the optional display branch.
                     edges = edges - {"workflows/flat_assets.py"}
+                if current == "workflows/global_alignment.py" and "--coarse-only" in flags:
+                    edges = edges - {
+                        "core/registration/diagnostics.py",
+                        "workflows/alignment_preview.py",
+                    }
                 pending.extend(edges)
         visited.discard(script)
         return {name: hashes[name] for name in sorted(visited)}

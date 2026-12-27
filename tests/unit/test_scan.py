@@ -50,3 +50,14 @@ def test_accumulate_dense_and_scattered_chunks():
     np.testing.assert_array_equal(grid.count.ravel(), expected)
     for plane in grid.sums:
         np.testing.assert_array_equal(plane.ravel(), expected * np.arange(209))
+
+
+def test_float32_grid_keeps_real_overhang():
+    y, x = np.indices((15, 768))
+    vertices = np.zeros(x.size, dtype=[(k, "f4") for k in ("x", "y", "z", "nx", "ny", "nz")])
+    vertices["x"], vertices["y"], vertices["nz"] = x.ravel() * 0.15, y.ravel() * 0.15, 1
+    vertices["x"][x.ravel() == 767] += 0.001
+    frame = estimate_scan_frame(vertices, 0.15)
+    assert frame.shape == (15, 769)
+    col, _ = project_grid(vertices, {**vars(frame), "mm_per_px": 0.15})
+    assert col.max() > 767.006

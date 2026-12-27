@@ -49,6 +49,9 @@ loomesh = "loomesh.applications.cli:main"
 Homepage = "https://github.com/wynter-yaxley/loomesh"
 Repository = "https://github.com/wynter-yaxley/loomesh"
 
+[tool.setuptools.package-data]
+loomesh = ["py.typed"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

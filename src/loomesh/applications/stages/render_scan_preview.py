@@ -18,7 +18,7 @@ import numpy as np
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from loomesh.applications.blender_scene import add_sun_light, draw_text
+from loomesh.applications.blender_scene import add_sun_light, configure_output, draw_text
 from loomesh.applications.cycles import select_device
 from loomesh.core.assets.views import chroma_selection, detail_centers, relief_points
 from loomesh.workflows.paths import ArtifactPaths
@@ -62,20 +62,7 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
         if engine == "BLENDER_EEVEE" and (4, 2) <= bpy.app.version[:2] < (5, 0)
         else engine
     )
-    scene.render.resolution_x = width
-    scene.render.resolution_y = height
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "PNG"
-    scene.render.image_settings.color_mode = "RGB"
-    scene.render.film_transparent = False
-    scene.render.use_persistent_data = True
-
-    # Neutral accurate sRGB display (avoid AgX desaturation/roll-off on white cloth & silk threads)
-    with contextlib.suppress(TypeError):
-        scene.view_settings.view_transform = "Standard"
-        scene.view_settings.look = "None"
-    scene.view_settings.exposure = 0.0
-    scene.view_settings.gamma = 1.0
+    configure_output(scene, width, height)
 
     # Gentle neutral ambient world fill so raking shadows stay crisp without crushing colors
     world = bpy.data.worlds.new("QAWorld")

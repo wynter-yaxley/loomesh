@@ -4,7 +4,6 @@ import json
 
 import numpy as np
 
-from loomesh.core.registration.diagnostics import compare_diagnostic_flow
 from loomesh.core.registration.homography import estimate_compact_alignment
 from loomesh.core.registration.matching import (
     ScanFeatures,
@@ -14,7 +13,6 @@ from loomesh.core.registration.matching import (
 from loomesh.core.registration.refinement import refine_homography_ecc
 from loomesh.core.registration.search import estimate_coarse_alignment
 from loomesh.workflows.alignment_inputs import load_alignment_inputs, load_srgb
-from loomesh.workflows.alignment_preview import render_coarse_preview
 from loomesh.workflows.paths import ArtifactPaths
 
 
@@ -45,6 +43,8 @@ def estimate_global_alignment(paths: ArtifactPaths, *, coarse_only: bool) -> Non
         metrics = quality
         diagnostics.pop("gap")
         if not coarse_only:
+            from loomesh.core.registration.diagnostics import compare_diagnostic_flow
+
             scores, images = compare_diagnostic_flow(scan, photo, load_srgb(paths), H)
             metrics.update(scores)
             preview = scan, images
@@ -62,4 +62,6 @@ def estimate_global_alignment(paths: ArtifactPaths, *, coarse_only: bool) -> Non
         metrics_json=json.dumps(metrics),
     )
     if not coarse_only and preview is not None:
+        from loomesh.workflows.alignment_preview import render_coarse_preview
+
         render_coarse_preview(paths.align_check, *preview, metrics)

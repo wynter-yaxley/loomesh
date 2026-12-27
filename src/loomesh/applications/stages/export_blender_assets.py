@@ -18,7 +18,7 @@ import numpy as np
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from loomesh.applications.blender_scene import add_sun_light, draw_text
+from loomesh.applications.blender_scene import add_sun_light, configure_output, draw_text
 from loomesh.applications.cycles import select_device
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.validation import verify_import
@@ -161,21 +161,7 @@ def _setup_scene_camera(target: Any, loc: Any, lens_mm: float = 55.0) -> Any:
 def _configure_cycles(width: int, height: int, samples: int = 32) -> str:
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
-    scene.render.resolution_x = width
-    scene.render.resolution_y = height
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "PNG"
-    scene.render.image_settings.color_mode = "RGB"
-    scene.render.film_transparent = False
-    scene.render.use_persistent_data = True
-
-    try:
-        scene.view_settings.view_transform = "Standard"
-        scene.view_settings.look = "None"
-    except TypeError:
-        pass
-    scene.view_settings.exposure = 0.0
-    scene.view_settings.gamma = 1.0
+    configure_output(scene, width, height)
 
     world = bpy.data.worlds.new("QAWorld")
     scene.world = world

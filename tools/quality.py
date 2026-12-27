@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 65, "bench": 3, "blender": 4, "private": 2}
+MINIMUM_CASES = {"core": 74, "bench": 3, "blender": 4, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 
 
@@ -97,6 +97,9 @@ def test_evidence(xml, required):
     missing = {name for _, name in required} - actual
     if missing or any(c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")):
         raise ValueError(f"missing {sorted(missing)} or non-passing cases")
+    collected = json.loads(Path(xml).with_suffix(".collected.json").read_bytes())
+    if sorted(collected) != sorted(map(list, identities)):
+        raise ValueError("collection and executed tests disagree")
     return len(identities), fingerprint(identities)
 
 
@@ -181,7 +184,7 @@ def _check_sdist(path, scan):
                 continue
             if not member.isfile() or not re.fullmatch(
                 r"loomesh-[\w.]+/(?:LICENSE|README\.md|PKG-INFO|pyproject\.toml|setup\.cfg|"
-                r"src/loomesh/(?:[a-z][a-z0-9_]*/)*(?:[a-z][a-z0-9_]*|__init__|__main__)\.py|src/loomesh\.egg-info/(?:PKG-INFO|[a-zA-Z_]+\.txt))",
+                r"src/loomesh/py\.typed|src/loomesh/(?:[a-z][a-z0-9_]*/)*(?:[a-z][a-z0-9_]*|__init__|__main__)\.py|src/loomesh\.egg-info/(?:PKG-INFO|[a-zA-Z_]+\.txt))",
                 member.name,
             ):
                 raise ValueError("unexpected source distribution member")
@@ -208,7 +211,7 @@ def check_public(path):
                     ".." in Path(name).parts
                     or name.startswith("/")
                     or not re.fullmatch(
-                        r"loomesh/(?:[a-z][a-z0-9_]*/)*(?:[a-z][a-z0-9_]*|__init__|__main__)\.py|loomesh-[^/]+\.dist-info/(?:METADATA|WHEEL|RECORD|entry_points.txt|top_level.txt|licenses/LICENSE|LICENSE)",
+                        r"loomesh/py\.typed|loomesh/(?:[a-z][a-z0-9_]*/)*(?:[a-z][a-z0-9_]*|__init__|__main__)\.py|loomesh-[^/]+\.dist-info/(?:METADATA|WHEEL|RECORD|entry_points.txt|top_level.txt|licenses/LICENSE|LICENSE)",
                         name,
                     )
                 ):

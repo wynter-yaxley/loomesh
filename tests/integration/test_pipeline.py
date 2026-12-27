@@ -346,6 +346,8 @@ def test_source_invalidation(inputs, fake, monkeypatch, tmp_path):
     result = run(task)
     assert "applications/__init__.py" in result["stages"]["1"]["parameters"]["helpers"]
     fake.clear()
+    with (package / "core/registration/diagnostics.py").open("a") as diagnostic:
+        diagnostic.write("\n# not used during coarse alignment\n")
     (package / "unused.py").write_text("VALUE = 1")
     with (package / "workflows/runner.py").open("a") as driver:
         driver.write("\n# driver only\n")

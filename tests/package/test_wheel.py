@@ -60,6 +60,7 @@ def verify_install(tmp_path):
     check_public(wheel)
     # A stale build tree can put deleted modules back into a wheel.
     with zipfile.ZipFile(wheel) as archive:
+        assert "loomesh/py.typed" in archive.namelist()
         modules = {n for n in archive.namelist() if n.endswith(".py")}
         metadata = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
         declared = BytesParser().parsebytes(archive.read(metadata)).get_all("Requires-Dist")

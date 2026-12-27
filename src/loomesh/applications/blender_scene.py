@@ -1,5 +1,6 @@
 """Lighting and bitmap labels for both Blender verification passes."""
 
+import contextlib
 from importlib import import_module
 from typing import Any
 
@@ -89,3 +90,21 @@ def add_sun_light(
     lo.location = (0.0, 0.0, z)
     lo.rotation_euler = (-direction_from.normalized()).to_track_quat("-Z", "Y").to_euler()
     return lo
+
+
+def configure_output(scene: Any, width: int, height: int) -> None:
+    """Use the same neutral PNG view for scan previews and GLB verification."""
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.film_transparent = False
+    scene.render.use_persistent_data = True
+
+    # Neutral accurate sRGB display (avoid AgX desaturation/roll-off on white cloth & silk threads)
+    with contextlib.suppress(TypeError):
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+    scene.view_settings.gamma = 1.0

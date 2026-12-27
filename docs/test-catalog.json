@@ -683,7 +683,7 @@
         "core": "tests/policy/test_real_evidence.py::test_controlled_evidence_rejects_missing_and_stale_results"
       },
       "fixture": "真实调度生成的合成成功快照和候选源码归档",
-      "acceptance": "绑定冻结基线和原件，逐件分开重拍与重扫，拒绝自比、摘要错配、错序、依赖缺失和快照损坏"
+      "acceptance": "绑定冻结基线和原件，逐件分开重拍与重扫，拒绝自比、摘要错配、错序、依赖缺失和快照损坏。按冻结配置核对必需产物、依赖与修订。回读展平 PLY，缓存正确不能抵消交付高度误差"
     },
     {
       "milestone": "M5.8",
@@ -693,7 +693,7 @@
         "core": "tests/policy/test_real_evidence.py::test_interpolated_grid_is_not_an_observation"
       },
       "fixture": "有效但无顶点的补洞位置",
-      "acceptance": "受控剖面拒绝补洞像素和重复坐标"
+      "acceptance": "受控剖面拒绝补洞像素和重复坐标，拒绝照片无效的联合证据"
     },
     {
       "milestone": "M5.8",
@@ -703,7 +703,7 @@
         "core": "tests/integration/test_local_alignment.py::test_automatic_local_color_registration"
       },
       "fixture": "解析非刚性剪切、独立地标和坐标色条",
-      "acceptance": "自动全局定位、NCC、RBF 和 PLY 写色。P95 小于 1 px 且低于纯 H 的一半，色条偏差不超过 1.6 码值"
+      "acceptance": "自动全局定位、NCC、RBF 和 PLY 写色。P95 小于 1 px 且低于纯 H 的一半，色条偏差不超过 1.6 码值。全域、纹样、边缘纹样 P95 分别小于 2.65、1.82、2.12 px"
     },
     {
       "milestone": "M5.9",
@@ -712,7 +712,7 @@
       "gates": {
         "core": "tests/unit/test_scan.py::test_translated_scan_preserves_pixel_centers"
       },
-      "fixture": "平移的 161×101、768×101 网格，0.15 mm 步长，单精度与双精度 PLY 属性",
+      "fixture": "平移的 768×101 网格，0.15 mm 步长，单精度与双精度 PLY 属性",
       "acceptance": "栅格中心与解析坐标偏差不超过 0.00006 px，合法边界丢色为零，顶点不丢失",
       "variants": [
         "f4",
@@ -746,7 +746,7 @@
       "gates": {
         "core": "tests/science/test_surface.py::test_analytic_cloth_edges_and_interior"
       },
-      "fixture": "三种宽度的解析余弦褶皱，含扫描投影、拟合与逐点展平",
+      "fixture": "三种宽度、多相位与方向的余弦褶皱，含投影、拟合与逐点展平",
       "acceptance": "边缘与内部最大残差分别小于 0.08 和 0.03 mm，整体 RMS 小于 0.015 mm"
     },
     {
@@ -778,6 +778,96 @@
       },
       "fixture": "解析单应叠加非恒定流场",
       "acceptance": "反解误差换算正确，拒绝照片域外、无支撑、重复标注"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "integration",
+      "id": "REG-06",
+      "gates": {
+        "core": "tests/integration/test_local_alignment.py::test_periodic_patches_preserve_trusted_identity"
+      },
+      "fixture": "具有方向线索的周期纹样",
+      "acceptance": "周期 12 到 20 px 不产生虚假位移"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "science",
+      "id": "REG-07",
+      "gates": {
+        "core": "tests/science/test_registration.py::test_negative_local_jacobian_is_rejected"
+      },
+      "fixture": "解析翻折形变",
+      "acceptance": "拒绝负 Jacobian 并回退到可信单应"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "science",
+      "id": "REG-08",
+      "gates": {
+        "core": "tests/science/test_registration.py::test_multiscale_affine_landmarks"
+      },
+      "fixture": "大网格多尺度仿射",
+      "acceptance": "独立地标 P95 不超过 1 px"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "unit",
+      "id": "TPS-05",
+      "gates": {
+        "core": "tests/unit/test_surface_assets.py::test_plain_cloth_can_be_flattened_without_baking"
+      },
+      "fixture": "无纹样底布",
+      "acceptance": "单独展平保持平面且不烘焙"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "unit",
+      "id": "GEO-05",
+      "gates": {
+        "core": "tests/unit/test_scan.py::test_float32_grid_keeps_real_overhang"
+      },
+      "fixture": "Float32 末列真实多出 0.001 mm",
+      "acceptance": "保留第 769 列，禁止裁掉超出量化误差的边缘"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "unit",
+      "id": "PBR-03",
+      "gates": {
+        "core": "tests/unit/test_surface_assets.py::test_sloped_uv_normal_roundtrip"
+      },
+      "fixture": "双斜率表面和 20° 微法线",
+      "acceptance": "GLB 切线解码误差小于 1°，分块逐字节一致"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "integration",
+      "id": "CLI-09",
+      "gates": {
+        "core": "tests/integration/test_pipeline.py::test_ambiguous_raw_inputs_require_explicit_pair"
+      },
+      "fixture": "多份 PLY 和 DNG",
+      "acceptance": "拒绝自动错配，允许显式指定"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "policy",
+      "id": "CI-04",
+      "gates": {
+        "core": "tests/policy/test_evidence.py::test_collection_cannot_lose_uncatalogued_test"
+      },
+      "fixture": "执行报告缺少已收集的参数化节点",
+      "acceptance": "即使必跑目录齐全也拒绝"
+    },
+    {
+      "milestone": "M5.11",
+      "suite": "unit",
+      "id": "PERF-04",
+      "gates": {
+        "core": "tests/unit/test_scan.py::test_accumulate_dense_and_scattered_chunks"
+      },
+      "fixture": "密集与离散的重复索引",
+      "acceptance": "分块累计与独立计数一致"
     },
     {
       "milestone": "M6",
