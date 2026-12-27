@@ -9,7 +9,7 @@ from loomesh import pipeline
 from loomesh.workflows import runner
 from loomesh.workflows.manifest import digest
 from loomesh.workflows.paths import PACKAGE_DIR
-from tools.real_evidence import _profile, check_inventory, evaluate, landmark_errors
+from tools.real_evidence import _measure_profiles, check_inventory, evaluate, landmark_errors
 
 
 def _capture(work, device, dng, split="development"):
@@ -94,8 +94,10 @@ def _fake_run(folder, capture):
         decoder="synthetic",
         qa_approved=True,
         landmarks=[[3, 4, 3, 4]],
-        profile_id="one",
-        profile=[[4, 6, 1]],
+        profiles=[
+            {"profile_id": name, "point_ids": ["a", "b"], "samples": [[4, row, 1], [5, row, 1]]}
+            for row, name in enumerate(("thin", "dense", "edge"))
+        ],
         limits=dict.fromkeys(metrics.split(), 0),
     )
 
@@ -117,7 +119,23 @@ def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeyp
     data = {"wheel": wheel, "sha256": digest(wheel), "captures": captures}
     for i, c in enumerate(captures):
         _fake_run(tmp_path / str(i), c)
-    assert evaluate(data) == {"passed": True, "repeat_ranges_mm": [0.0] * 3}
+    profiles = captures[2]["profiles"]
+    profiles.reverse()
+    profiles[0]["samples"][0][0] = 3
+    assert evaluate(data) == {"passed": True, "repeat_ranges_mm": [0.0] * 9}
+    profiles[-1]["samples"][1][2] = 1.2
+    assert not evaluate(data)["passed"]
+    profiles[-1]["samples"][1][2] = 1
+    for invalid in (
+        [],
+        profiles[1:],
+        [*profiles, profiles[0]],
+        [*profiles[:2], dict(profiles[2], point_ids=["b", "a"])],
+    ):
+        captures[2]["profiles"] = invalid
+        with pytest.raises(ValueError, match="profile"):
+            evaluate(data)
+    captures[2]["profiles"] = profiles
     captures[-1]["qa_approved"] = False
     assert not evaluate(data)["passed"]
     captures.pop(2)
@@ -149,7 +167,13 @@ def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeyp
 
 
 def test_interpolated_grid_is_not_an_observation(tmp_path):
-    np.savez(tmp_path / "flatten_surface.npz", f_full=np.zeros((1, 1)))
-    np.savez(tmp_path / "ply_maps.npz", height_map=[[1]], valid_mask=[[True]], measured_mask=[[False]])
-    with pytest.raises(ValueError, match="unmeasured"):
-        _profile(tmp_path, [[0, 0, 1]])
+    np.savez(tmp_path / "flatten_surface.npz", f_full=np.zeros((1, 2)))
+    np.savez(
+        tmp_path / "ply_maps.npz",
+        height_map=[[1, 1]],
+        valid_mask=[[True, False]],
+        measured_mask=[[False, True]],
+    )
+    for col, error in ((0, "unmeasured"), (1, "unmeasured"), (2, "centers")):
+        with pytest.raises(ValueError, match=error):
+            _measure_profiles(tmp_path, [{"profile_id": "line", "samples": [[col, 0, 1]]}])

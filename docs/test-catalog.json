@@ -530,7 +530,7 @@
       "id": "EVID-01",
       "test": "test_controlled_evidence_rejects_missing_and_stale_results",
       "fixture": "真实调度生成的合成成功快照和候选源码归档",
-      "acceptance": "拒绝缺失依赖、快照损坏和不完整的逐件复测，不使用常用目录替代快照"
+      "acceptance": "同次多剖面按最差点判定，拒绝重号、错序、缺失依赖、快照损坏和不完整的逐件复测，不使用常用目录替代快照"
     },
     {
       "milestone": "M5.8",

@@ -65,23 +65,41 @@ def landmark_errors(alignment: dict, pairs: list, spacing: float) -> np.ndarray:
     return np.array([distance(pair) for pair in points])
 
 
-def _profile(cache, samples):
+def _profile(heights, measured, samples):
     """Reference samples are hand-matched grid centers and heights above independent cloth."""
     points = np.asarray(samples, dtype=float)
     if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
         raise ValueError("independent stitch profile required")
     xy = points[:, :2].astype(int)
-    if np.any(xy < 0) or not np.array_equal(xy, points[:, :2]):
+    if np.any(xy < 0) or np.any(xy >= heights.shape[::-1]) or not np.array_equal(xy, points[:, :2]):
         raise ValueError("invalid sample centers")
     col, row = xy.T
-    with np.load(cache / "ply_maps.npz") as maps, np.load(cache / "flatten_surface.npz") as surface:
-        if (
-            "measured_mask" not in maps
-            or not (maps["valid_mask"][row, col] & maps["measured_mask"][row, col]).all()
-        ):
-            raise ValueError("unmeasured stitch sample")
-        observed = maps["height_map"][row, col] - surface["f_full"][row, col]
+    if not measured[row, col].all():
+        raise ValueError("unmeasured stitch sample")
+    observed = heights[row, col]
     return observed, np.abs(observed - points[:, 2])
+
+
+def _profile_layout(profiles):
+    if not isinstance(profiles, list) or not profiles:
+        raise ValueError("capture requires profiles")
+    layout = {}
+    for entry in profiles:
+        name = entry["profile_id"]
+        ids = entry["point_ids"]
+        if not name or name in layout:
+            raise ValueError("missing or duplicate profile ID")
+        if not ids or not all(ids) or len(set(ids)) != len(ids) or len(ids) != len(entry["samples"]):
+            raise ValueError("profile point IDs must uniquely identify samples in order")
+        layout[name] = ids
+    return layout
+
+
+def _measure_profiles(cache, profiles):
+    with np.load(cache / "ply_maps.npz") as maps, np.load(cache / "flatten_surface.npz") as surface:
+        measured = maps["valid_mask"].astype(bool) & maps["measured_mask"].astype(bool)
+        heights = maps["height_map"] - surface["f_full"]
+    return {p["profile_id"]: _profile(heights, measured, p["samples"]) for p in profiles}
 
 
 def _wheel_sources(wheel):
@@ -147,25 +165,34 @@ def _observe(folder, capture):
     with np.load(cache / "alignment_result.npz") as al, np.load(cache / "ply_frame.npz") as frame:
         distances = landmark_errors(al, capture["landmarks"], float(frame["mm_per_px"]))
         valid = float(al["vertex_valid"].mean())
-    heights, errors = _profile(cache, capture["profile"])
+    observations = _measure_profiles(cache, capture["profiles"])
     camera = _load(folder / "qa/dng_meta.json")
     delta = compare_baseline(folder, Path(capture["baseline"]))
     metrics = {k: abs(v) for k, v in delta.items()}
     metrics.update(
         landmark_p95_mm=float(np.percentile(distances, 95)),
-        stitch_max_mm=float(errors.max()),
+        stitch_max_mm=max(float(errors.max()) for _, errors in observations.values()),
         invalid_fraction=1 - valid,
         annotation_mm=capture["annotation_mm"],
     )
-    print("errors", metrics, "landmarks_mm", distances.tolist(), "stitches_mm", errors.tolist())
+    print(
+        "errors",
+        metrics,
+        "landmarks_mm",
+        distances.tolist(),
+        "stitches_mm",
+        {k: e.tolist() for k, (_, e) in observations.items()},
+    )
     good = camera["decode_method"] == capture["decoder"] and capture["qa_approved"] is True
-    return heights, good and all(0 <= v <= capture["limits"][k] for k, v in metrics.items())
+    return observations, good and all(0 <= v <= capture["limits"][k] for k, v in metrics.items())
 
 
 def _repeat_ranges(profiles):
     if any(len(p) < 2 for p in profiles.values()):
         return []
-    return [float(np.ptp(np.stack(p), axis=0).max()) for p in profiles.values()]
+    ranges = {key: float(np.ptp(np.stack(p), axis=0).max()) for key, p in profiles.items()}
+    print("repeat_ranges_mm", ranges)
+    return list(ranges.values())
 
 
 def evaluate(data: dict) -> dict:
@@ -177,14 +204,19 @@ def evaluate(data: dict) -> dict:
     sources = _wheel_sources(wheel)
     groups = defaultdict(list)
     profiles = defaultdict(list)
+    layouts = {}
     for c in data["captures"]:
         group = c["split"], c["work"], c["device"]
         ok = False
         if c.get("folder"):
             folder = Path(c["folder"])
             snapshot = verify_run(folder, c["inputs"], sources)
-            profile, ok = _observe(snapshot, c)
-            profiles[c["work"], c["profile_id"]].append(profile)
+            layout = _profile_layout(c.get("profiles"))
+            if layouts.setdefault(c["work"], layout) != layout:
+                raise ValueError("profile set or physical point order changed across captures")
+            observations, ok = _observe(snapshot, c)
+            for name, (heights, _) in observations.items():
+                profiles[c["work"], name].append(heights)
         groups[group].append(ok)
     for group, results in groups.items():
         print(group, "n", len(results), "failure_fraction", results.count(False) / len(results))
