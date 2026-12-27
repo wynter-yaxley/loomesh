@@ -66,6 +66,22 @@ def test_public_artifacts_clean(tmp_path):
             check_public(f)
 
 
+def test_version_does_not_hide_an_address(tmp_path):
+    wheel = tmp_path / "metadata.whl"
+    version = b"4.10.0.84"
+    for name, data in (
+        ("loomesh/__init__.py", b"opencv-python>=" + version),
+        (
+            "loomesh-1.dist-info/METADATA",
+            b"Requires-Dist: opencv-python>=" + version + b"\nHost: " + version,
+        ),
+    ):
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr(name, data)
+        with pytest.raises(ValueError, match="address"):
+            check_public(wheel)
+
+
 def test_private_sdist_rejected(tmp_path):
     import tarfile
     from io import BytesIO

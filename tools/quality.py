@@ -181,13 +181,18 @@ def _check_sdist(path, scan):
             ):
                 raise ValueError("unexpected source distribution member")
             with archive.extractfile(member) as stream:
-                scan(stream.read())
+                scan(stream.read(), member.name)
 
 
 def check_public(path):
     """Only allow aggregate JSON as public CI evidence. Inspect wheel member names and text."""
 
-    def scan(data):
+    def scan(data, name=""):
+        # The four-part OpenCV version resembles an address. Only match dependency lines.
+        if Path(name).name in {"METADATA", "PKG-INFO", "requires.txt", "pyproject.toml"}:
+            data = re.sub(
+                rb'(?m)^(?:Requires-Dist: |[ \t]*")?opencv-python>=[0-9.]+(?:",)?\r?$', b"", data
+            )
         if re.search(rb"(?i)(?:\b[a-z]:[\\/]|/(?:home|Users)/|(?:\d{1,3}\.){3}\d{1,3}\b)", data):
             raise ValueError("private path or address")
 
@@ -203,7 +208,7 @@ def check_public(path):
                     )
                 ):
                     raise ValueError("unexpected package member")
-                scan(archive.read(name))
+                scan(archive.read(name), name)
     elif path.name.endswith(".tar.gz"):
         _check_sdist(path, scan)
     elif path.suffix == ".json":
