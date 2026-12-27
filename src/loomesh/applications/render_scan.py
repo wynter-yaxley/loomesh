@@ -99,17 +99,13 @@ def clear_scene() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def ensure_node_tree(datablock: Any) -> Any:
-    nt = getattr(datablock, "node_tree", None)
-    if nt is None:
-        datablock.use_nodes = True
-        nt = datablock.node_tree
-    return nt
-
-
 def configure_render(engine: str, samples: int, width: int, height: int, device_pref: str) -> str:
     scene = bpy.context.scene
-    scene.render.engine = engine
+    scene.render.engine = (
+        "BLENDER_EEVEE_NEXT"
+        if engine == "BLENDER_EEVEE" and (4, 2) <= bpy.app.version[:2] < (5, 0)
+        else engine
+    )
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
@@ -128,11 +124,10 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
     # Gentle neutral ambient world fill so raking shadows stay crisp without crushing colors
     world = bpy.data.worlds.new("QAWorld")
     scene.world = world
-    nt = ensure_node_tree(world)
-    bg = nt.nodes.get("Background")
-    if bg is not None:
-        bg.inputs["Color"].default_value = (0.30, 0.31, 0.33, 1.0)
-        bg.inputs["Strength"].default_value = 0.55
+    world.use_nodes = True
+    bg = world.node_tree.nodes["Background"]
+    bg.inputs["Color"].default_value = (0.30, 0.31, 0.33, 1.0)
+    bg.inputs["Strength"].default_value = 0.55
 
     active_device = "GPU/EEVEE"
     if engine == "CYCLES":
@@ -148,10 +143,8 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
 
         active_device = select_device(bpy.context, device_pref)
     else:
-        if hasattr(scene.eevee, "taa_render_samples"):
-            scene.eevee.taa_render_samples = samples
-        if hasattr(scene.eevee, "use_raytracing"):
-            scene.eevee.use_raytracing = False
+        scene.eevee.taa_render_samples = samples
+        scene.eevee.use_raytracing = False
 
     return active_device
 
@@ -214,7 +207,8 @@ def setup_material(obj: Any) -> str | None:
         print("[color_attr] WARNING: no color attributes found; using fallback neutral white")
 
     mat = bpy.data.materials.new("EmbroideryVertexColor")
-    nt = ensure_node_tree(mat)
+    mat.use_nodes = True
+    nt = mat.node_tree
     nt.nodes.clear()
 
     out_node = nt.nodes.new("ShaderNodeOutputMaterial")
@@ -223,10 +217,8 @@ def setup_material(obj: Any) -> str | None:
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.location = (100, 0)
     bsdf.inputs["Roughness"].default_value = 0.62
-    if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.30
-    if "Sheen Weight" in bsdf.inputs:
-        bsdf.inputs["Sheen Weight"].default_value = 0.12
+    bsdf.inputs["Specular IOR Level"].default_value = 0.30
+    bsdf.inputs["Sheen Weight"].default_value = 0.12
 
     if attr_name is not None:
         attr_node = nt.nodes.new("ShaderNodeAttribute")
