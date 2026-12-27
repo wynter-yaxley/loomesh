@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: "Earlier commit SHA for coverage and debt (defaults to the first parent)"
+        required: false
+        type: string
   schedule:
     - cron: "43 3 * * 1"
 
@@ -11,10 +16,12 @@ permissions:
   contents: read
 env:
   PYTHONUTF8: "1"
-  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
 
 jobs:
   lint:
+    needs: plan
+    env:
+      BASE_SHA: ${{ needs.plan.outputs.base }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -70,10 +77,17 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
+      base: ${{ steps.select.outputs.base }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - id: select
-        run: echo "matrix=$(python3 tools/quality.py matrix)" >> "$GITHUB_OUTPUT"
+        env:
+          COMPARISON_BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha }}
+        run: |
+          python3 tools/coverage_gate.py >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 tools/quality.py matrix)" >> "$GITHUB_OUTPUT"
 
   resources:
     runs-on: ubuntu-latest
@@ -149,6 +163,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      BASE_SHA: ${{ needs.plan.outputs.base }}
       LOOMESH_MINIMUM: ${{ toJSON(matrix.minimum) }}
       OPENBLAS_NUM_THREADS: "1"
     steps:

@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -73,6 +74,23 @@ def stage_coverage(files, stages=STAGES):
             raise ValueError(f"missing subprocess coverage: {name}")
 
 
+def comparison_base(requested: str) -> str:
+    """Use the first parent for scheduled or manual runs without an explicit SHA."""
+    if requested and not re.fullmatch("[0-9a-f]{7,40}", requested):
+        raise ValueError("invalid comparison SHA")
+
+    def revision(ref):
+        return subprocess.check_output(
+            ["git", "rev-parse", "--verify", ref + "^{commit}"], cwd=ROOT, text=True
+        ).strip()
+
+    base = revision(requested or "HEAD^")
+    if base == revision("HEAD"):
+        raise ValueError("cannot measure coverage against the same commit")
+    subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"], cwd=ROOT, check=True)
+    return base
+
+
 def measure(base):
     report = json.loads(Path("reports/coverage.json").read_bytes())
     if not report["meta"]["branch_coverage"]:
@@ -84,6 +102,7 @@ def measure(base):
     stage_coverage(files)
     changes, added = {}, set()
     if base:
+        base = comparison_base(base)
 
         def diff(*args):
             cmd = ["git", "diff", "--no-renames", *args, base, "HEAD", "--", "src/loomesh/*.py"]
@@ -101,6 +120,12 @@ def measure(base):
         "statements": summary["num_statements"],
         "branches": summary["covered_branches"],
         "decisions": summary["num_branches"],
+        "comparison": base if base else "not requested",
+        "change_status": "measured" if total else ("no executable changes" if base else "not requested"),
         "changed_hit": hit,
         "changed_total": total,
     }
+
+
+if __name__ == "__main__":
+    print("base=" + comparison_base(os.environ["COMPARISON_BASE"]))

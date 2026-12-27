@@ -7,7 +7,8 @@
     "用例 ID 稳定，gates 登记作业和 pytest 节点。空对象表示待开发。里程碑只记来源。",
     "只将已实现并经负向验证的用例纳入生效清单。每个目标里程碑完成前需逐项对账。",
     "公共 CI 使用合成数据，私有验收仅在受控环境运行。",
-    "必跑用例缺失、取消、失败、意外跳过或报告不匹配均不能通过。"
+    "必跑用例缺失、取消、失败、意外跳过或报告不匹配均不能通过。",
+    "variants 列出必跑的参数 ID，每个组合都须提供单独的通过记录。"
   ],
   "suites": {
     "policy": "架构、契约与 CI 自检",
@@ -88,7 +89,13 @@
         "core": "tests/unit/test_geometry.py::test_uv_pixel_centers"
       },
       "fixture": "奇偶尺寸、四角、最后一行列、非整数超采样倍率、色块棋盘",
-      "acceptance": "UV 正反变换符合像素中心约定，v 轴翻转一次，边界无半像素漂移"
+      "acceptance": "UV 正反变换符合像素中心约定，v 轴翻转一次，边界无半像素漂移",
+      "variants": [
+        "2052-1867",
+        "7-8",
+        "1-1",
+        "4096-4095"
+      ]
     },
     {
       "milestone": "M0",
@@ -128,7 +135,11 @@
         "core": "tests/unit/test_ply.py::test_rgba_28_and_extra_fields"
       },
       "fixture": "RGBA 28 B、属性换序、附加强度字段与双精度坐标",
-      "acceptance": "按字段名定位，alpha、未知字段、几何位模式保持，展平结果保留输入坐标精度"
+      "acceptance": "按字段名定位，alpha、未知字段、几何位模式保持，展平结果保留输入坐标精度",
+      "variants": [
+        "red green blue alpha-False",
+        "blue intensity red alpha green-True"
+      ]
     },
     {
       "milestone": "M1",
@@ -148,7 +159,11 @@
         "core": "tests/unit/test_ply.py::test_chunk_boundaries"
       },
       "fixture": "同一输入用块长 1、质数、整除和跨最后一块，包含无面元素的点云",
-      "acceptance": "离散输出完全一致。无面输入可上色，要求面的步骤提前说明限制"
+      "acceptance": "离散输出完全一致。无面输入可上色，要求面的步骤提前说明限制",
+      "variants": [
+        "True",
+        "False"
+      ]
     },
     {
       "milestone": "M1",
@@ -368,7 +383,11 @@
         "core": "tests/unit/test_raw.py::test_no_neutral_reference"
       },
       "fixture": "高饱和纯色、深色、平坦亮度、极少中性像素和过曝",
-      "acceptance": "曝光和白平衡有限，依据不足回退或标记不可校准，禁止 NaN 静默转黑图"
+      "acceptance": "曝光和白平衡有限，依据不足回退或标记不可校准，禁止 NaN 静默转黑图",
+      "variants": [
+        "False",
+        "True"
+      ]
     },
     {
       "milestone": "M3",
@@ -398,7 +417,12 @@
         "core": "tests/science/test_registration.py::test_heldout_registration"
       },
       "fixture": "独立生成不对称花纹的光学与几何特征，旋转、反射、仿射和透视变换",
-      "acceptance": "报告独立标记点误差中位数、P95、最大值、覆盖率与手性，满足对应夹具预算"
+      "acceptance": "报告独立标记点误差中位数、P95、最大值、覆盖率与手性，满足对应夹具预算",
+      "variants": [
+        "28-1-0",
+        "-113--1-0",
+        "157-1-0.00016"
+      ]
     },
     {
       "milestone": "M3",
@@ -527,7 +551,7 @@
       "gates": {
         "private": "tests/private/test_regression.py::test_repeatability_transfer"
       },
-      "fixture": "同一作品重复拍摄或重复扫描，按作品或设备分组留出",
+      "fixture": "同件重拍、重扫及联合复采，按作品与设备双留出",
       "acceptance": "按组报告失败率、重复性、标注误差和适用范围，禁止以同件切片代替独立泛化"
     },
     {
@@ -659,7 +683,7 @@
         "core": "tests/policy/test_real_evidence.py::test_controlled_evidence_rejects_missing_and_stale_results"
       },
       "fixture": "真实调度生成的合成成功快照和候选源码归档",
-      "acceptance": "同次多剖面按最差点判定，拒绝重号、错序、缺失依赖、快照损坏和不完整的逐件复测，不使用常用目录替代快照"
+      "acceptance": "绑定冻结基线和原件，逐件分开重拍与重扫，拒绝自比、摘要错配、错序、依赖缺失和快照损坏"
     },
     {
       "milestone": "M5.8",
@@ -669,7 +693,7 @@
         "core": "tests/policy/test_real_evidence.py::test_interpolated_grid_is_not_an_observation"
       },
       "fixture": "有效但无顶点的补洞位置",
-      "acceptance": "受控剖面拒绝补洞像素"
+      "acceptance": "受控剖面拒绝补洞像素和重复坐标"
     },
     {
       "milestone": "M5.8",
@@ -688,8 +712,12 @@
       "gates": {
         "core": "tests/unit/test_scan.py::test_translated_scan_preserves_pixel_centers"
       },
-      "fixture": "平移的 161×101 网格，0.15 mm 步长，单精度与双精度 PLY 属性",
-      "acceptance": "栅格中心与解析坐标偏差不超过 0.00006 px，合法边界丢色为零，顶点不丢失"
+      "fixture": "平移的 161×101、768×101 网格，0.15 mm 步长，单精度与双精度 PLY 属性",
+      "acceptance": "栅格中心与解析坐标偏差不超过 0.00006 px，合法边界丢色为零，顶点不丢失",
+      "variants": [
+        "f4",
+        "f8"
+      ]
     },
     {
       "milestone": "M5.9",
@@ -700,6 +728,56 @@
       },
       "fixture": "指定 Python 解释器和不一致的包源码",
       "acceptance": "拒绝源码不符，记录所选环境，PKG-02 另验证跨安装运行"
+    },
+    {
+      "milestone": "M5.10",
+      "suite": "science",
+      "id": "REG-05",
+      "gates": {
+        "core": "tests/science/test_registration.py::test_repeated_motif_rejects_two_equal_translations"
+      },
+      "fixture": "同向同尺度相隔 600 px 的双纹样与单幅光学图",
+      "acceptance": "两处解接近且共同支撑区域不能区分时在写色前拒绝"
+    },
+    {
+      "milestone": "M5.10",
+      "suite": "science",
+      "id": "TPS-04",
+      "gates": {
+        "core": "tests/science/test_surface.py::test_analytic_cloth_edges_and_interior"
+      },
+      "fixture": "三种宽度的解析余弦褶皱，含扫描投影、拟合与逐点展平",
+      "acceptance": "边缘与内部最大残差分别小于 0.08 和 0.03 mm，整体 RMS 小于 0.015 mm"
+    },
+    {
+      "milestone": "M5.10",
+      "suite": "unit",
+      "id": "MAP-02",
+      "gates": {
+        "core": "tests/unit/test_surface_assets.py::test_albedo_mask_uses_nearest_pixel_centers"
+      },
+      "fixture": "33 方格放大至 50 方格",
+      "acceptance": "遮罩逐点符合最近像素中心"
+    },
+    {
+      "milestone": "M5.10",
+      "suite": "unit",
+      "id": "MAP-03",
+      "gates": {
+        "core": "tests/unit/test_mapping.py::test_tiled_grid_matches_direct_samples"
+      },
+      "fixture": "非恒定位移与跨分块边界的标量、RGB 采样",
+      "acceptance": "颜色、特征、有效性逐点等于直接采样"
+    },
+    {
+      "milestone": "M5.10",
+      "suite": "policy",
+      "id": "EVID-03",
+      "gates": {
+        "core": "tests/policy/test_real_evidence.py::test_landmarks_invert_both_transforms"
+      },
+      "fixture": "解析单应叠加非恒定流场",
+      "acceptance": "反解误差换算正确，拒绝照片域外、无支撑、重复标注"
     },
     {
       "milestone": "M6",

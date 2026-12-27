@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -17,6 +18,13 @@ def test_catalog_uses_explicit_gates():
 
 def test_required_evidence(tmp_path):
     catalog = required_cases()
+    variants = [row for row in catalog if row[0] == "GEO-04"]
+    xml = tmp_path / "missing_variant.xml"
+    xml.write_text(
+        '<testsuite><testcase classname="tests.unit.test_scan" name="test_translated_scan_preserves_pixel_centers[f4]"/></testsuite>'
+    )
+    with pytest.raises(ValueError, match="f8"):
+        read_cases(xml, variants)
     jobs = matrix(False)
     assert len(matrix(True)) == 12
     assert set(jobs) == {"linux", "linux-min", "windows", "linux-311"}
@@ -79,7 +87,7 @@ def test_m3_evidence_cannot_omit_any_group(tmp_path):
             if key != missing
         )
         xml.write_text(f"<testsuite>{rows}</testsuite>")
-        with pytest.raises(ValueError, match=dict(catalog)[missing][1]):
+        with pytest.raises(ValueError, match=re.escape(dict(catalog)[missing][1])):
             read_cases(xml, catalog)
 
 
@@ -156,5 +164,5 @@ def test_m5_and_benchmarks_require_all_evidence(tmp_path):
                 if key != missing
             )
             xml.write_text(f"<testsuite>{rows}</testsuite>")
-            with pytest.raises(ValueError, match=dict(cases)[missing][1]):
+            with pytest.raises(ValueError, match=re.escape(dict(cases)[missing][1])):
                 read_cases(xml, cases)

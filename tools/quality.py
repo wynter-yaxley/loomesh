@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 60, "bench": 3, "blender": 4, "private": 2}
+MINIMUM_CASES = {"core": 65, "bench": 3, "blender": 4, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 
 
@@ -72,8 +72,13 @@ def _catalog(cases):
                 raise ValueError(f"invalid catalog gate or node: {gate} {node}")
             used.add(node)
             module = ".".join(Path(path).with_suffix("").parts)
-            groups[gate].append((case["id"], (module, name)))
-    if any(len(groups[k]) < n for k, n in MINIMUM_CASES.items()):
+            variants = case.get("variants", [None])
+            if not variants or len(set(variants)) != len(variants):
+                raise ValueError("missing or duplicated variants")
+            for variant in variants:
+                test = name if variant is None else f"{name}[{variant}]"
+                groups[gate].append((case["id"], (module, test)))
+    if any(len(dict(groups[k])) < n for k, n in MINIMUM_CASES.items()):
         raise ValueError("missing active catalog entry")
     return groups
 
@@ -88,7 +93,7 @@ def test_evidence(xml, required):
     identities = [(c.attrib["classname"], c.attrib["name"]) for c in cases]
     if not identities or len(identities) != len(set(identities)):
         raise ValueError("empty or duplicated test evidence")
-    actual = {(module, name.split("[")[0]) for module, name in identities}
+    actual = set(identities)
     missing = {name for _, name in required} - actual
     if missing or any(c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")):
         raise ValueError(f"missing {sorted(missing)} or non-passing cases")
@@ -226,7 +231,7 @@ def summarize(job, sha):
     summary = report(f"reports/{xml}.xml", job, sha)
     record = f"{job}: {summary['tests']} tests"
     if job not in EXTERNAL:
-        stats = measure(os.environ.get("BASE_SHA") if job == "linux" else None)
+        stats = measure(os.environ["BASE_SHA"] if job == "linux" else None)
         record += f", coverage {stats}"
     print(record)
     if os.getenv("GITHUB_STEP_SUMMARY"):

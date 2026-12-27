@@ -1,3 +1,5 @@
+import subprocess
+
 import pytest
 
 from loomesh.workflows.fusion import OPERATIONS
@@ -6,6 +8,7 @@ from tools.coverage_gate import (
     BLENDER_PREVIEW,
     STAGES,
     checked_hits,
+    comparison_base,
     diff_lines,
     entry_line,
     stage_coverage,
@@ -56,3 +59,14 @@ def test_coverage_gate():
         with pytest.raises(ValueError, match="subprocess"):
             stage_coverage(data)
         evidence["executed_lines"] = [entry_line(path)]
+
+
+def test_comparison_base_excludes_self_and_untrusted_refs():
+    def revision(ref):
+        return subprocess.check_output(["git", "rev-parse", ref], text=True).strip()
+
+    parent = revision("HEAD^")
+    assert comparison_base("") == comparison_base(parent) == parent
+    for invalid in ("--stat", "HEAD", revision("HEAD")):
+        with pytest.raises(ValueError):
+            comparison_base(invalid)
