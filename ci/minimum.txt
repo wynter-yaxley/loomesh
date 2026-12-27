@@ -1,7 +1,7 @@
 # Tested direct dependencies for the lower-bound compatibility lane.
 numpy==1.26.4
 scipy==1.13.1
-opencv-python==4.10.0.84
+opencv-python==5.1.0.95
 pillow==10.4.0
 matplotlib==3.9.2
 rawpy==0.21.0
