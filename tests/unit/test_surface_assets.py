@@ -1,20 +1,24 @@
 """Analytic checks for both surface products, independent of a camera and Blender."""
 
 import json
+from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
 from loomesh.core.assets.mesh import build_surface_mesh
-from loomesh.core.assets.normals import bake_tangent_normals, resolve_normals
+from loomesh.core.assets.normals import ScanNormals, bake_tangent_normals, resolve_normals
 from loomesh.core.assets.textures import dilate_outside_mask_rgb
 from loomesh.core.contracts import PipelineConfig
 from loomesh.core.imaging.features import detail_boxes
 from loomesh.core.raster import ScanAccumulator
 from loomesh.core.surface.flattening import differentiate_cloth, flatten_vertices
+from loomesh.workflows.flat_assets import _flat_normals
 from loomesh.workflows.flatten_cloth import flatten_scan
 from loomesh.workflows.paths import ArtifactPaths
 from loomesh.workflows.surface_assets import bake_surface_assets
+from loomesh.workflows.textures import read_texture, write_texture
 
 
 def test_inclined_cloth_in_rotated_frame():
@@ -87,3 +91,35 @@ def test_plain_cloth_can_be_flattened_without_baking(tmp_path):
         diagnostics = json.loads(str(archive["diagnostics_json"]))
     assert [r["lam2"] for r in diagnostics["sweep"]] == [1.0, 2.0]
     assert diagnostics["sweep"][0]["emb35_mean_mm"] is None
+
+
+def test_flat_bake_rejects_reversed_slopes_and_missing_support(tmp_path):
+    y, x = np.mgrid[-8:9, -8:9]
+    height = (x * x + y * y) * 0.01
+    frame = {"mm_per_px": 1.0, "u_min": 0, "v_max": 0}
+    valid = np.ones_like(x, bool)
+    mesh = build_surface_mesh(height, valid, frame, np.eye(3))
+    scan = SimpleNamespace(frame=frame, inner=valid, valid=valid, photo_valid=valid, response=valid)
+    vectors = np.stack((-0.02 * x, 0.02 * y, np.ones_like(x)), axis=-1)
+    ap = ArtifactPaths(tmp_path)
+    for direction, mask, reason in (
+        (-1, valid, "sign mismatch"),
+        (1, ~valid, "support"),
+        (1, valid, "insufficient cloth"),
+    ):
+        scan.response = mask
+        high = ScanNormals(direction * vectors, valid, 1.0)
+        with pytest.raises(ValueError, match=reason):
+            _flat_normals(ap, scan, high, mesh, height)
+    assert not ap.normal_flat_png.exists()
+
+
+def test_texture_io_rejects_corruption_and_failed_encoding(tmp_path, monkeypatch):
+    path = tmp_path / "法线.png"
+    path.write_bytes(b"invalid")
+    with pytest.raises(ValueError, match="undecodable"):
+        read_texture(path)
+    monkeypatch.setattr(cv2, "imencode", lambda *args: (False, None))
+    with pytest.raises(OSError, match="encode"):
+        write_texture(path, np.ones((2, 2, 3), "u1"))
+    assert path.read_bytes() == b"invalid"
