@@ -5,10 +5,11 @@ import json
 import numpy as np
 import pytest
 
-from loomesh.core.assets.mesh import build_surface_mesh, preview_regions
+from loomesh.core.assets.mesh import build_surface_mesh
 from loomesh.core.assets.normals import NormalAccumulator, bake_tangent_normals
 from loomesh.core.assets.textures import dilate_outside_mask_rgb
 from loomesh.core.contracts import PipelineConfig
+from loomesh.core.imaging.features import detail_boxes
 from loomesh.core.surface.flattening import differentiate_cloth, flatten_vertices
 from loomesh.workflows.flatten_cloth import flatten_surface
 from loomesh.workflows.paths import ArtifactPaths
@@ -50,7 +51,7 @@ def test_flat_mesh_reversed_normals_and_enclosed_gap():
     texture = bake_tangent_normals(mesh.grid_normals, normals, valid, valid)
     assert texture.handedness == pytest.approx(1)
     np.testing.assert_array_equal(texture.rgb[6, 8], [128, 128, 255])
-    assert preview_regions(valid * 0.15, np.eye(3), valid)[0] == (0, 0, 17, 13)
+    assert detail_boxes(valid * 0.15, 2)[0] == (0, 0, 17, 13)
     np.testing.assert_array_equal(dilate_outside_mask_rgb(texture.rgb, ~valid), texture.rgb)
 
 

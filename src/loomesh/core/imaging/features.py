@@ -297,6 +297,8 @@ def detail_boxes(response: np.ndarray, count: int) -> list[tuple[int, int, int, 
     h, w = response.shape
     rows, cols = min(64, h), min(64, w)
     density = cv2.resize(response, (cols, rows), interpolation=cv2.INTER_AREA)
+    if np.ptp(density) == 0:
+        return [(0, 0, w, h)] * count
     density = cv2.GaussianBlur(density, (5, 5), 1)
     width, height = max(1, w // 3), max(1, h // 3)
     boxes = []
