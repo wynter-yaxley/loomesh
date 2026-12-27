@@ -369,8 +369,8 @@
       "suite": "integration",
       "id": "PIPE-01",
       "test": "test_synthetic_pipeline",
-      "fixture": "从合成显影结果和小型真实二进制 PLY 进入生产流程，经配准、上色、展平至贴图",
-      "acceptance": "除相机解码和 Blender 外不替换算法，检查几何、颜色、遮罩、清单与错误回退"
+      "fixture": "从合成 DNG 和小型二进制 PLY 进入生产流程，经配准、上色、展平至贴图",
+      "acceptance": "执行真实解码至 Python 导出，检查几何、颜色、遮罩、清单与错误回退"
     },
     {
       "milestone": "M4",

@@ -1,22 +1,14 @@
 """PIPE-01. Deterministic analytic scan and a separate 5x optical rendition, v1."""
 
 import json
-import sys
 from dataclasses import replace
 
 import cv2
 import numpy as np
 
-from loomesh import pipeline, step1_decode_dng
-from loomesh.workflows import prepare_photo
+from loomesh import pipeline
 from loomesh.workflows.manifest import digest, read_current
-from tools.synthetic import SPOTS, photo, scan
-
-
-def _camera(path, linear):
-    rgb = photo()
-    np.save(linear, ((rgb.astype("f4") / 255 + 0.055) / 1.055) ** 2.4)
-    return rgb, {"scale_xy": [1, 1], "decode_backend": "synthetic"}
+from tools.synthetic import SPOTS, camera, scan
 
 
 def _read_ply(path):
@@ -28,25 +20,13 @@ def _read_ply(path):
     ).reshape(200, 240)
 
 
-def test_synthetic_pipeline(tmp_path, monkeypatch):
+def test_synthetic_pipeline(tmp_path):
     ply = tmp_path / "surface.ply"
     photo = tmp_path / "optical.dng"
-    photo.write_bytes(b"synthetic camera input")
+    camera(photo)
     scan(ply)
     task = pipeline.plan(tmp_path / "art", ply=ply, dng=photo, targets=["flatten"])
     task = replace(task, stages=tuple(s for s in task.stages if not s.blender))
-    run_stage = pipeline.execute
-
-    def execute(stage, cmd, work):
-        if stage.name == "1":
-            with monkeypatch.context() as patch:
-                patch.setattr(prepare_photo, "decode_dng", _camera)
-                patch.setattr(sys, "argv", cmd[1:])
-                step1_decode_dng.main()
-        else:
-            run_stage(stage, cmd, work)
-
-    monkeypatch.setattr(pipeline, "execute", execute)
     ap = task.paths
     result = pipeline.run(task)
     assert read_current(ap.root) == json.loads(json.dumps(result))
