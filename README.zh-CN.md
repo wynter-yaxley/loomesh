@@ -103,7 +103,7 @@ loomesh --artifact-dir ./artifact --assets --flatten --glb-backend python --deno
 
 显影保留 float32 线性 sRGB 到 `cache/dng_linear.npy`，每像素 12 字节。PLY 颜色与 albedo 使用 8 位 sRGB。校准状态见 `qa/dng_meta.json`。`cache/alignment_result.npz` 中的 `vertex_valid` 按原始 PLY 顶点排序，值为假时，对应的全零 RGB 仅用于占位。详见[测量与回退规则](docs/engineering.md)和[合成验收范围](docs/testing.md)。
 
-升级后首次运行请去掉跳步参数，以便重建受影响的缓存。
+清单已升级为 schema 2。首次运行请去掉跳步参数以重建旧缓存。完整命中时复用原快照。在 `cache/ply_maps.npz` 中核对实测高度时取 `measured_mask & valid_mask`。补洞像素可以参与特征提取，不能作为针脚高度的实测依据。
 `--flatten` 单独使用也会构建必要贴图。用 `--ply` 和 `--dng` 指定原件。
 `--force` 强制重算。显式跳步要求已验证的缓存。当前成功清单位于作品目录的 `.loomesh/current.json`，快照与私有数据均不要提交。
 
