@@ -18,6 +18,7 @@ import numpy as np
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from loomesh.applications.blender_scene import add_sun_light, draw_text
 from loomesh.applications.cycles import select_device
 from loomesh.applications.options import add_display_options
 from loomesh.core.assets.validation import verify_import
@@ -36,72 +37,6 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--ply", type=Path, help="Original scan used for naming")
     add_display_options(p)
     return p.parse_args(argv)
-
-
-# Compact 5x7 bitmap font (no PIL dependency inside Blender)
-FONT_5X7: dict[str, list[str]] = {
-    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-    "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
-    "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
-    "D": ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
-    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
-    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
-    "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
-    "J": ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
-    "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
-    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
-    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
-    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
-    "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
-    "X": ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
-    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
-    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
-    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
-    "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
-    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
-    "6": ["01110", "10000", "10000", "11110", "10001", "10001", "01110"],
-    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-    "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
-    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
-    ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
-    ",": ["00000", "00000", "00000", "00000", "00110", "00100", "01000"],
-    ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
-    "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
-    "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
-    "/": ["00001", "00010", "00010", "00100", "01000", "01000", "10000"],
-    "(": ["00010", "00100", "01000", "01000", "01000", "00100", "00010"],
-    ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"],
-}
-
-
-def _draw_text(
-    img: np.ndarray, text: str, x0: int, y0: int, scale: int, color: tuple[float, float, float]
-) -> None:
-    h, w, _ = img.shape
-    cx = x0
-    col = np.array(color, dtype=np.float32)
-    for ch in text.upper():
-        glyph = FONT_5X7.get(ch, FONT_5X7[" "])
-        for gy, row in enumerate(glyph):
-            for gx, bit in enumerate(row):
-                x, y = cx + gx * scale, y0 + gy * scale
-                if bit == "1" and 0 <= x < w and 0 <= y < h:
-                    img[y : y + scale, x : x + scale] = col
-        cx += 6 * scale
 
 
 def _clear_scene() -> None:
@@ -223,19 +158,6 @@ def _setup_scene_camera(target: Any, loc: Any, lens_mm: float = 55.0) -> Any:
     return cam
 
 
-def _add_sun(
-    name: str, direction_from: Any, energy: float, angle_deg: float, color=(1.0, 0.99, 0.97)
-) -> Any:
-    ld = bpy.data.lights.new(name, type="SUN")
-    ld.energy = energy
-    ld.angle = float(np.deg2rad(angle_deg))
-    ld.color = color
-    lo = bpy.data.objects.new(name, ld)
-    bpy.context.scene.collection.objects.link(lo)
-    lo.rotation_euler = (-direction_from.normalized()).to_track_quat("-Z", "Y").to_euler()
-    return lo
-
-
 def _configure_cycles(width: int, height: int, samples: int = 32) -> str:
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -299,31 +221,61 @@ def _render_panel(
 
 
 def _set_lighting_soft():
-    _add_sun(
-        "SoftKey", Vector((-0.35, -0.35, 0.87)), energy=1.65, angle_deg=32.0, color=(1.0, 0.99, 0.98)
+    add_sun_light(
+        "SoftKey",
+        Vector((-0.35, -0.35, 0.87)),
+        energy=1.65,
+        angle_deg=32.0,
+        color=(1.0, 0.99, 0.98),
+        z=0.0,
     )
-    _add_sun(
-        "SoftFill", Vector((0.55, 0.35, 0.75)), energy=0.55, angle_deg=55.0, color=(0.95, 0.97, 1.0)
+    add_sun_light(
+        "SoftFill",
+        Vector((0.55, 0.35, 0.75)),
+        energy=0.55,
+        angle_deg=55.0,
+        color=(0.95, 0.97, 1.0),
+        z=0.0,
     )
 
 
 def _set_lighting_oblique():
     # Directional 32 deg elevation to show macro cloth folds nicely
-    _add_sun(
-        "ObliqueKey", Vector((-0.68, -0.52, 0.52)), energy=2.5, angle_deg=8.0, color=(1.0, 0.98, 0.95)
+    add_sun_light(
+        "ObliqueKey",
+        Vector((-0.68, -0.52, 0.52)),
+        energy=2.5,
+        angle_deg=8.0,
+        color=(1.0, 0.98, 0.95),
+        z=0.0,
     )
-    _add_sun(
-        "ObliqueFill", Vector((0.50, 0.50, 0.71)), energy=0.45, angle_deg=45.0, color=(0.90, 0.94, 1.0)
+    add_sun_light(
+        "ObliqueFill",
+        Vector((0.50, 0.50, 0.71)),
+        energy=0.45,
+        angle_deg=45.0,
+        color=(0.90, 0.94, 1.0),
+        z=0.0,
     )
 
 
 def _set_lighting_oblique_strong():
     # Strong raking side light (20 deg elevation) so flatness of cloth + raised silk embroidery are unmistakably clear
-    _add_sun(
-        "ObliqueKey", Vector((-0.78, -0.52, 0.34)), energy=3.4, angle_deg=4.5, color=(1.0, 0.98, 0.94)
+    add_sun_light(
+        "ObliqueKey",
+        Vector((-0.78, -0.52, 0.34)),
+        energy=3.4,
+        angle_deg=4.5,
+        color=(1.0, 0.98, 0.94),
+        z=0.0,
     )
-    _add_sun(
-        "ObliqueFill", Vector((0.55, 0.45, 0.70)), energy=0.45, angle_deg=50.0, color=(0.91, 0.95, 1.0)
+    add_sun_light(
+        "ObliqueFill",
+        Vector((0.55, 0.45, 0.70)),
+        energy=0.45,
+        angle_deg=50.0,
+        color=(0.91, 0.95, 1.0),
+        z=0.0,
     )
 
 
@@ -331,10 +283,10 @@ def _set_lighting_rake(az_deg: float, el_deg: float, energy: float = 4.0):
     az = np.deg2rad(az_deg)
     el = np.deg2rad(el_deg)
     d = Vector((np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)))
-    _add_sun("RakeSun", d, energy=energy, angle_deg=4.5, color=(1.0, 0.975, 0.94))
+    add_sun_light("RakeSun", d, energy=energy, angle_deg=4.5, color=(1.0, 0.975, 0.94), z=0.0)
     # Gentle cool opposite fill so threads keep vivid true colors
     df = Vector((-d.x, -d.y, 0.85))
-    _add_sun("CoolFill", df, energy=0.52, angle_deg=50.0, color=(0.92, 0.96, 1.0))
+    add_sun_light("CoolFill", df, energy=0.52, angle_deg=50.0, color=(0.92, 0.96, 1.0), z=0.0)
 
 
 def _inspect_imported_scene() -> dict:
@@ -560,7 +512,7 @@ def _write_sheet(panels, verify_info, flat, render_path):
     ]
     for arr, ox, oy, label in panels:
         sheet[oy + hdr_h : oy + hdr_h + ph, ox : ox + pw] = np.clip(arr, 0.0, 1.0)
-        _draw_text(sheet, label, ox + 12, oy + 11, scale=2, color=(0.95, 0.95, 0.92))
+        draw_text(sheet, label, ox + 12, oy + 11, scale=2, color=(0.95, 0.95, 0.92))
 
     # Save via Blender image API
     out_img = bpy.data.images.new(

@@ -5,13 +5,13 @@ from pathlib import Path
 
 import coverage
 
-from tools.coverage_gate import ROOT, checked_hits, stage_coverage
+from tools.coverage_gate import BLENDER_SCENE, ROOT, checked_hits, stage_coverage
 
 
 def instrument(cmd, folder, adapter, probe=None):
     # Blender embeds its own Python version. Use coverage's portable Python tracer.
     library = str(Path(coverage.__file__).resolve().parents[1])
-    files = [str(ROOT / adapter)]
+    files = [str(ROOT / adapter), str(ROOT / BLENDER_SCENE)]
     filename = str(folder / "export.cov")
     start = (
         f"import sys; sys.path.append({library!r}); import coverage; sys.path.pop(); "
@@ -50,4 +50,5 @@ def check_coverage(folder, adapter):
     stage_coverage(files, [adapter])
     changes = {name: set(data["executed_lines"] + data["missing_lines"]) for name, data in files.items()}
     print("Blender coverage", adapter, files[adapter]["summary"], files[adapter]["missing_branches"])
-    checked_hits(files, changes, {adapter})
+    for module in (adapter, BLENDER_SCENE):
+        checked_hits(files, {module: changes[module]}, {module})
