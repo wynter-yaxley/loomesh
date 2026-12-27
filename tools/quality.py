@@ -13,9 +13,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5", "M5.5-A", "M5.75", "M5.8"}
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 58, "bench": 3, "blender": 3, "private": 2}
+MINIMUM_CASES = {"core": 60, "bench": 3, "blender": 4, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 
 
@@ -49,42 +48,39 @@ def fingerprint(values):
     return hashlib.sha256(json.dumps(sorted(values)).encode()).hexdigest()
 
 
+@cache
+def _test_nodes():
+    return {
+        (path.relative_to(ROOT).as_posix(), node.name)
+        for path in (ROOT / "tests").rglob("test_*.py")
+        for node in ast.parse(path.read_bytes()).body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+    }
+
+
+def _catalog(cases):
+    groups = {name: [] for name in MINIMUM_CASES}
+    used = set()
+    if len({c["id"] for c in cases}) != len(cases):
+        raise ValueError("duplicate catalog ID")
+    for case in cases:
+        for gate, node in case["gates"].items():
+            path, name = node.split("::")
+            suite = Path(path).parts[1]
+            expected = suite if suite in EXTERNAL or suite == "private" else "core"
+            if gate != expected or (path, name) not in _test_nodes() or node in used:
+                raise ValueError(f"invalid catalog gate or node: {gate} {node}")
+            used.add(node)
+            module = ".".join(Path(path).with_suffix("").parts)
+            groups[gate].append((case["id"], (module, name)))
+    if any(len(groups[k]) < n for k, n in MINIMUM_CASES.items()):
+        raise ValueError("missing active catalog entry")
+    return groups
+
+
 def required_cases(group="core"):
     cases = json.loads((ROOT / "docs/test-catalog.json").read_bytes())["cases"]
-    groups = {name: [] for name in MINIMUM_CASES}
-    for case in cases:
-        if case["milestone"] in ACTIVE:
-            group_name = "blender" if case["suite"] == "blender" else "core"
-        elif case["milestone"] == "M5.5-B":
-            group_name = "bench" if case["suite"] == "bench" else "core"
-        elif case["milestone"] == "M4":
-            group_name = "core" if case["suite"] == "package" else case["suite"]
-        else:
-            continue
-        groups[group_name].append((case["id"], case["test"]))
-    pairs = [entry for entries in groups.values() for entry in entries]
-    if (
-        len(dict(pairs)) != len(pairs)
-        or len(set(dict(pairs).values())) != len(pairs)
-        or any(len(groups[k]) < n for k, n in MINIMUM_CASES.items())
-    ):
-        raise ValueError("missing or duplicate active catalog entry")
-    # WEB-01 needs an independent browser render in addition to the core binary checks.
-    groups["blender"].append(("WEB-01", "test_browser_materials"))
-    return groups[group]
-
-
-@cache
-def _test_modules():
-    modules = {}
-    for path in (ROOT / "tests").rglob("test_*.py"):
-        module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
-        for node in ast.parse(path.read_bytes()).body:
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
-                if node.name in modules:
-                    raise ValueError(f"ambiguous test name: {node.name}")
-                modules[node.name] = module
-    return modules
+    return _catalog(cases)[group]
 
 
 def test_evidence(xml, required):
@@ -92,10 +88,7 @@ def test_evidence(xml, required):
     identities = [(c.attrib["classname"], c.attrib["name"]) for c in cases]
     if not identities or len(identities) != len(set(identities)):
         raise ValueError("empty or duplicated test evidence")
-    modules = _test_modules()
-    actual = {
-        name.split("[")[0] for module, name in identities if modules.get(name.split("[")[0]) == module
-    }
+    actual = {(module, name.split("[")[0]) for module, name in identities}
     missing = {name for _, name in required} - actual
     if missing or any(c.find(k) is not None for c in cases for k in ("skipped", "error", "failure")):
         raise ValueError(f"missing {sorted(missing)} or non-passing cases")
@@ -144,11 +137,11 @@ def verify(results, jobs, sha):
 def external_identities(group, cases):
     """Bind each required external test to its unique module without importing its dependencies."""
     names = [
-        (module, name)
-        for name, module in _test_modules().items()
-        if module.startswith(f"tests.{group}.")
+        (".".join(Path(path).with_suffix("").parts), name)
+        for path, name in _test_nodes()
+        if path.startswith(f"tests/{group}/")
     ]
-    if sorted(name for _, name in names) != sorted(name for _, name in cases):
+    if set(names) != set(dict(cases).values()):
         raise ValueError("external source and catalog disagree")
     return names
 

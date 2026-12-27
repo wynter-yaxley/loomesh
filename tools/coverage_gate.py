@@ -1,5 +1,6 @@
 """Measure all sources and enforce coverage on new shared-core code."""
 
+import ast
 import json
 import re
 import subprocess
@@ -48,6 +49,18 @@ def checked_hits(files, changes, added):
     return hit, total
 
 
+def entry_line(name):
+    """Locate the invocation under the module guard, distinct from calls by importers."""
+    guard = ast.parse((ROOT / name).read_bytes()).body[-1]
+    if (
+        not isinstance(guard, ast.If)
+        or ast.unparse(guard.test) != "__name__ == '__main__'"
+        or ast.unparse(guard.body[-1]) != "main()"
+    ):
+        raise ValueError(f"missing module entry point: {name}")
+    return guard.body[-1].lineno
+
+
 def stage_coverage(files, stages=STAGES):
     for name in stages:
         data = files[name]
@@ -55,6 +68,7 @@ def stage_coverage(files, stages=STAGES):
         if (
             summary["covered_lines"] < 0.25 * summary["num_statements"]
             or not data["functions"]["main"]["executed_lines"]
+            or entry_line(name) not in data["executed_lines"]
         ):
             raise ValueError(f"missing subprocess coverage: {name}")
 

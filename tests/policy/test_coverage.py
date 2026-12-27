@@ -7,6 +7,7 @@ from tools.coverage_gate import (
     STAGES,
     checked_hits,
     diff_lines,
+    entry_line,
     stage_coverage,
 )
 
@@ -34,6 +35,7 @@ def test_coverage_gate():
     }
     data = {
         n: {
+            "executed_lines": [entry_line(n)],
             "functions": {"main": {"executed_lines": [18]}},
             "summary": {"covered_lines": 25, "num_statements": 100},
         }
@@ -50,3 +52,7 @@ def test_coverage_gate():
         with pytest.raises(ValueError, match="subprocess"):
             stage_coverage(data)
         evidence["functions"]["main"]["executed_lines"] = [18]
+        evidence["executed_lines"] = []
+        with pytest.raises(ValueError, match="subprocess"):
+            stage_coverage(data)
+        evidence["executed_lines"] = [entry_line(path)]
