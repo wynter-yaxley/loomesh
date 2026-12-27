@@ -110,16 +110,19 @@ def _wheel_sources(wheel):
             if name.startswith("loomesh/") and name.endswith(".py")
         }
     helpers = dependency_index(files)
-    return {
-        key: (hashlib.sha256(files[op.script]).hexdigest(), helpers(op.script))
-        for key, op in OPERATIONS.items()
-        if op.script in files
-    }
+
+    def lookup(name, flags):
+        script = OPERATIONS[name].script
+        return hashlib.sha256(files[script]).hexdigest(), helpers(script, tuple(flags))
+
+    return lookup
 
 
 def _verify_stage(snapshot, name, stage, sources):
     params = stage["parameters"]
-    if params["stage"] != name or (params["script"], params["helpers"]) != sources.get(name):
+    if params["stage"] != name or (params["script"], params["helpers"]) != sources(
+        name, params["flags"]
+    ):
         raise ValueError("stage script or dependencies differ from wheel")
     if key_for(params) != stage["key"] or set(stage["outputs"]) != set(params["outputs"]):
         raise ValueError("inconsistent stage manifest")

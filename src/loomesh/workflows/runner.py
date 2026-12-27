@@ -191,7 +191,7 @@ def _run_locked(task, raw, state):
                 "stage": name,
                 "revision": op.revision,
                 "script": digest(PACKAGE_DIR / op.script),
-                "helpers": dependencies(op.script),
+                "helpers": dependencies(op.script, stage.flags),
                 "backend": backends[op.blender],
                 "flags": list(stage.flags),
                 "outputs": stage.outputs,

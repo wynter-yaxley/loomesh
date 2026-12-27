@@ -327,11 +327,25 @@ def test_source_invalidation(inputs, fake, monkeypatch, tmp_path):
     assert "applications/__init__.py" in result["stages"]["1"]["parameters"]["helpers"]
     fake.clear()
     (package / "unused.py").write_text("VALUE = 1")
+    with (package / "workflows/runner.py").open("a") as driver:
+        driver.write("\n# driver only\n")
     run(task)
     assert not fake
     helper.write_text("LIMIT = 2")
     run(task)
     assert fake == ["2", "3a", "3b"]
+    scientific = plan(**inputs, targets=["flattened_ply"])
+    result = run(scientific)
+    helpers = result["stages"]["6a"]["parameters"]["helpers"]
+    assert "workflows/aligned_scan.py" in helpers
+    assert not any(k.startswith("core/assets/") for k in helpers)
+    fake.clear()
+    with (package / "workflows/flat_assets.py").open("a") as assets:
+        assets.write("\n# display only\n")
+    run(scientific)
+    assert not fake
+    full = run(plan(**inputs, targets=["flatten"], blender=sys.executable))
+    assert "workflows/flat_assets.py" in full["stages"]["6a"]["parameters"]["helpers"]
 
 
 def test_cli_verified_summary(inputs, fake, capsys, monkeypatch):

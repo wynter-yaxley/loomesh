@@ -96,3 +96,9 @@ flowchart LR
 | 文档与测试目录 | `docs/<topic-name>.md` 和 `docs/test-catalog.json`。仓库根目录保留双语 README、LICENSE、CHANGELOG.md、CONTRIBUTING.md 等标准文件 |
 
 [命名及依赖检查](../tools/architecture.py)随每次 CI 执行。禁止用 utils、misc、new、final、pro、backup 或 tmp 区分实现。增加行为要有独立输入和预期结果。新增参数、缓存语义和兼容性变更参见[工程规范](engineering.md)与[验收规则](testing.md)。
+
+### 科研展平与展示的边界
+
+`core/geometry.py` 统一双精度投影，`core/raster.py` 汇集分块测量。`workflows/aligned_scan.py` 只读两种模态，`flatten_cloth.py` 写入展平 PLY 和曲面。只有要求展示时，阶段才加载 `flat_assets.py`。原形与展平共用 `surface_mesh.py` 和 `textures.py`。修改展示专用模块不使单独的 `--flatten-ply` 失效。
+
+包根在调用 plan 或 run 时才加载驱动。阶段清单追踪实际导入的包初始化文件、阶段脚本与依赖，按同一组参数从工作树和候选 wheel 算出。仅改调度器不重新计算图像或几何，参数、修订、输入、上游和产物仍逐项核验。
