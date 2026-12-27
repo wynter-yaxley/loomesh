@@ -64,18 +64,20 @@ def preview(task: Plan) -> None:
     print(f"blender: {task.blender} (available={bool(shutil.which(task.blender))})")
     for stage in task.stages:
         label = "REQUIRE CACHE:" if stage.name in task.skip else "CMD:"
-        print(label, subprocess.list2cmdline(command(task, stage, task.paths)))
+        print(label, stage.operation.label, subprocess.list2cmdline(command(task, stage, task.paths)))
 
 
 def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
-    print(f"[{stage.name}] {subprocess.list2cmdline(cmd)}", flush=True)
+    print(f"[{stage.name}] {stage.operation.label}: {subprocess.list2cmdline(cmd)}", flush=True)
     result = subprocess.run(cmd)
     if result.returncode:
         raise RuntimeError(f"stage {stage.name} failed with exit code {result.returncode}")
 
 
 def _validate_report(stage, folder):
-    if stage.name in {"5c", "6c"}:
+    if not stage.operation.export:
+        return
+    if not stage.blender:
         glb, report = stage.outputs
         data = json.loads((folder / report).read_bytes())
         if (
@@ -84,8 +86,6 @@ def _validate_report(stage, folder):
             or not data.get("faces")
         ):
             raise RuntimeError(f"{stage.name}: incomplete Python GLB verification")
-        return
-    if stage.name not in {"5b", "6b"}:
         return
     glb, blend, report, _ = stage.outputs
     data = json.loads((folder / report).read_bytes())

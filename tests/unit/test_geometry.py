@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from loomesh.geometry import flatten_normals, pca_frame, pixel_uv
+from loomesh.core.geometry import flatten_normals, pca_frame, pixel_uv
 
 
 def test_pca_round_trip():

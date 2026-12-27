@@ -10,9 +10,10 @@ import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
 
-from loomesh.display import cloth_normals, illumination, relight
-from loomesh.registration import fit_residual, register_motifs
-from loomesh.surface import fit_surfaces
+from loomesh.core.assets.display import denoise_cloth_normals, estimate_illumination_gain, relight
+from loomesh.core.registration.displacement import fit_displacement_rbf
+from loomesh.core.registration.homography import estimate_compact_alignment
+from loomesh.core.surface.cloth import iter_cloth_surface_fits
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = json.loads((ROOT / "docs/benchmark-v1.json").read_bytes())
@@ -64,14 +65,14 @@ def registration(amplitude: float) -> dict:
     """Compare transforms in the same reference scan frame, including failed image bounds."""
     spec = PROTOCOL["registration"]
     scan, photo, truth = _registration_pair(amplitude)
-    ecc, coarse, quality = register_motifs(scan, photo)
+    ecc, coarse, quality = estimate_compact_alignment(scan, photo)
     rng = np.random.default_rng(spec["seed"])
     held = rng.uniform([30, 35], [210, 170], (spec["points"], 2))
     train = np.mgrid[10:200:20, 10:240:20][::-1].reshape(2, -1).T.astype(float)
     targets = _project(truth, train + _field(train, amplitude))
     matches = _project(np.linalg.inv(ecc), targets) - train
     matches += np.random.default_rng(901).normal(0, 0.04, matches.shape)
-    dx, dy, info = fit_residual(
+    dx, dy, info = fit_displacement_rbf(
         train, matches, scan.shape, spec["smoothing"], spec["limit_px"], trusted=True
     )
     offsets = np.column_stack([map_coordinates(a, held.T[::-1], order=1) for a in (dx, dy)])
@@ -111,7 +112,7 @@ def _bases(x, y, z, held_out, embroidery):
     coeff = np.linalg.lstsq(design[valid], z[valid], rcond=None)[0]
     yield "quadratic", design @ coeff
     for name, mask in (("tps", valid), ("masked_tps", valid & ~embroidery)):
-        yield name, next(fit_surfaces(z, mask, pitch, (spec["lam2"],)))[0]
+        yield name, next(iter_cloth_surface_fits(z, mask, pitch, (spec["lam2"],)))[0]
 
 
 def cloth() -> dict:
@@ -171,8 +172,8 @@ def display() -> dict:
     original = _encode(normals)
     sigma = spec["sigma_mm"] / pitch
     smooth = _encode(cv2.GaussianBlur(original.astype(float) / 127.5 - 1, (0, 0), sigma))
-    local = cloth_normals(original, valid, mask, pitch)
-    corrected = relight(raw, illumination(raw, valid, mask, pitch))
+    local = denoise_cloth_normals(original, valid, mask, pitch)
+    corrected = relight(raw, estimate_illumination_gain(raw, valid, mask, pitch))
     rows = {}
     for name, n, rgb in (
         ("raw", original, raw),
@@ -192,7 +193,7 @@ def display() -> dict:
 
 def revision() -> str:
     """Refuse to associate modified or separately installed code with a clean Git commit."""
-    from loomesh.paths import PACKAGE_DIR
+    from loomesh.workflows.paths import PACKAGE_DIR
 
     if Path(PACKAGE_DIR).resolve() != (ROOT / "src/loomesh").resolve():
         raise ValueError("use this checkout's editable installation")

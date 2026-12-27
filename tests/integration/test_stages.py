@@ -73,7 +73,7 @@ def test_project_bake_and_flatten(tmp_path):
         flow_dx=np.zeros_like(height),
         flow_dy=np.zeros_like(height),
     )
-    from loomesh.io_ply import inspect_ply, write_colors
+    from loomesh.core.io_ply import inspect_ply, write_colors
 
     write_colors(raw, ap.colored_ply, lambda p: np.zeros((len(p), 3), dtype="u1"))
     output = invoke("6a", "--lam2", "4", "--ply-only")

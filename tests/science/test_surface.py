@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from loomesh.surface import cloth_anchors, fit_surfaces
+from loomesh.core.surface.cloth import iter_cloth_surface_fits, select_cloth_anchors
 
 
 def _truth(pitch):
@@ -20,7 +20,7 @@ def test_wrinkle_and_stitch_truth():
     spacing = 0.15
     cloth, stitch, anchors, held, roi = _truth(spacing)
     height = cloth + stitch
-    surface, record = next(fit_surfaces(height, anchors, spacing, (1.0,)))
+    surface, record = next(iter_cloth_surface_fits(height, anchors, spacing, (1.0,)))
     assert np.isfinite(surface).all() and record["step_px"] == 8
     residual = height - surface
     error = surface[held] - cloth[held]
@@ -46,7 +46,7 @@ def test_wrinkle_and_stitch_truth():
     assert peak <= 0.1 and offset <= spacing and volume <= 0.2
     # An arbitrarily large contaminant in either reserved region cannot leak via averaging.
     height[~anchors] = 500
-    replay, _ = next(fit_surfaces(height, anchors, spacing, (1.0,), chunk_rows=17))
+    replay, _ = next(iter_cloth_surface_fits(height, anchors, spacing, (1.0,), chunk_rows=17))
     np.testing.assert_array_equal(surface, replay)
 
 
@@ -57,8 +57,8 @@ def test_mask_holes_and_noise():
     valid = np.ones_like(stitches)
     valid[58:65, 52:60] = False
     noise = np.random.default_rng(516).random(x.shape) * np.where(y < 70, 0.003, 0.15)
-    plain, metrics = cloth_anchors(stitches, valid, noise, 0.15, fill_holes=False)
-    filled, info = cloth_anchors(stitches, valid, noise, 0.15)
+    plain, metrics = select_cloth_anchors(stitches, valid, noise, 0.15, fill_holes=False)
+    filled, info = select_cloth_anchors(stitches, valid, noise, 0.15)
     assert plain[70, 55] and not filled[70, 55]
     assert metrics["filled_pixels"] == 0 and info["filled_pixels"] > 1000
     for mask in (plain, filled):
@@ -66,14 +66,14 @@ def test_mask_holes_and_noise():
         assert not (mask & stitches).any()
     assert 0.7 < info["anchor_fraction"] < metrics["anchor_fraction"]
     empty = np.zeros_like(stitches)
-    assert np.array_equal(cloth_anchors(empty, valid, noise, 0.15)[0], valid)
+    assert np.array_equal(select_cloth_anchors(empty, valid, noise, 0.15)[0], valid)
     empty[1, 1] = True
-    assert not cloth_anchors(empty, valid, noise, 0.15)[0][1, 1]
+    assert not select_cloth_anchors(empty, valid, noise, 0.15)[0][1, 1]
     for invalid in (np.ones_like(stitches), ~empty):
         with pytest.raises(ValueError, match="insufficient"):
-            cloth_anchors(invalid, valid, noise, 0.15)
+            select_cloth_anchors(invalid, valid, noise, 0.15)
     with pytest.raises(ValueError, match="spacing"):
-        cloth_anchors(empty, valid, noise, 0)
+        select_cloth_anchors(empty, valid, noise, 0)
 
 
 def test_resolution_invariance():
@@ -81,7 +81,9 @@ def test_resolution_invariance():
     for pitch, step, rows in ((0.15, None, 23), (0.1, None, 64), (0.15, 6, 137)):
         cloth, stitch, anchors, held, _ = _truth(pitch)
         surface, meta = next(
-            fit_surfaces(cloth + stitch, anchors, pitch, (1.0,), step_px=step, chunk_rows=rows)
+            iter_cloth_surface_fits(
+                cloth + stitch, anchors, pitch, (1.0,), step_px=step, chunk_rows=rows
+            )
         )
         assert meta["cell_mm"] == pytest.approx(1.2 if step is None else 0.9)
         assert meta["effective_lam2"] == pytest.approx((1.2 / meta["cell_mm"]) ** 4)
@@ -101,4 +103,4 @@ def test_invalid_fit_support():
         (0.15, 8, 1, a < 0),
     ):
         with pytest.raises(ValueError):
-            next(fit_surfaces(a, mask, spacing, (lam,), step_px=step))
+            next(iter_cloth_surface_fits(a, mask, spacing, (lam,), step_px=step))

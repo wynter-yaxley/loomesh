@@ -4,7 +4,11 @@ import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from loomesh.warp import bilinear_sample_f32, bilinear_sample_rgb_u8, map_ply_grid_to_dng
+from loomesh.core.registration.mapping import (
+    bilinear_sample_f32,
+    bilinear_sample_rgb_u8,
+    map_ply_grid_to_dng,
+)
 
 
 @settings(max_examples=48, deadline=None, derandomize=True)
@@ -62,9 +66,9 @@ def test_synthetic_relief():
     from scipy import sparse
     from scipy.sparse.linalg import spsolve
 
-    from loomesh.step6_flatten_cloth import TPS_LAM1, TPS_STEP, build_tps_operators, downsample_weighted
+    from loomesh.core.surface.cloth import CELL_MM, TPS_LAM1, build_tps_operators, downsample_weighted
 
-    step = TPS_STEP
+    step = round(CELL_MM / 0.15)
     y, x = (np.indices((320, 384)) - np.array([159.5, 191.5])[:, None, None]) * 0.15
     base = np.sin(2 * np.pi * x / 48) + 0.2 * np.cos(2 * np.pi * y / 52)
     radius = (x - 3) ** 2 + (y + 1) ** 2

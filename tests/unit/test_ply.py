@@ -5,7 +5,7 @@ import struct
 import numpy as np
 import pytest
 
-from loomesh.io_ply import atomic_output, inspect_ply, write_colors
+from loomesh.core.io_ply import atomic_output, inspect_ply, write_colors
 
 
 def fixture(path, fields="red green blue", *, double=False, faces=True):

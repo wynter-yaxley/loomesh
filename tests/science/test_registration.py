@@ -3,8 +3,9 @@
 import numpy as np
 import pytest
 
-from loomesh.registration import check_homography, fit_residual, jacobian, register_motifs
-from loomesh.warp import bilinear_sample_f32
+from loomesh.core.registration.displacement import fit_displacement_rbf, jacobian
+from loomesh.core.registration.homography import check_homography, estimate_compact_alignment
+from loomesh.core.registration.mapping import bilinear_sample_f32
 
 
 def _motif(x, y, *, camera):
@@ -44,7 +45,7 @@ def test_heldout_registration(angle, sign, perspective):
     scan = _motif(x, y, camera=False)
     u, v = _project(np.linalg.inv(truth), np.indices((400, 400))[::-1].reshape(2, -1).T).T
     photo = _motif(u, v, camera=True).reshape(400, 400)
-    H, _, metrics = register_motifs(scan, photo)
+    H, _, metrics = estimate_compact_alignment(scan, photo)
     pts = np.random.default_rng(2381).uniform([30, 35], [210, 170], (256, 2))
     image = _project(H, pts)
     valid = np.isfinite(image).all(axis=1) & (image >= 0).all(axis=1) & (image <= 399).all(axis=1)
@@ -60,7 +61,7 @@ def _grid():
 
 
 def _fit(points, v, *, trusted=True):
-    return fit_residual(points, v, (201, 201), 400, 20, trusted=trusted)
+    return fit_displacement_rbf(points, v, (201, 201), 400, 20, trusted=trusted)
 
 
 def test_reject_degenerate_rbf():
@@ -107,23 +108,23 @@ def test_deformation_must_improve():
     symmetric = np.exp(-((np.abs(x) - 27) ** 2 + y**2) / 80)
     symmetric += 0.03 * np.exp(-((x - 35) ** 2 + (y - 4) ** 2) / 50)
     with pytest.raises(ValueError, match="ambiguous"):
-        register_motifs(symmetric, symmetric)
+        estimate_compact_alignment(symmetric, symmetric)
     for bad in (np.zeros_like(x), -symmetric, (x == 0).astype(float)):
         with pytest.raises(ValueError):
-            register_motifs(bad, symmetric)
+            estimate_compact_alignment(bad, symmetric)
 
 
 def test_negative_local_jacobian_is_rejected():
     points = np.mgrid[5:29:2, 4:35:2].reshape(2, -1).T.astype(float)
     # Smooth linear shifts can predict withheld blocks exactly while reversing orientation.
     shifts = np.column_stack((-1.3 * (points[:, 0] - 16), np.zeros(len(points))))
-    dx, dy, info = fit_residual(points, shifts, (40, 40), 0.1, 30, trusted=True)
+    dx, dy, info = fit_displacement_rbf(points, shifts, (40, 40), 0.1, 30, trusted=True)
     assert info["reason"] == "foldover"
     assert info["mode"] == "homog" and not dx.any() and not dy.any()
 
 
 def test_pyramid_centers_and_affine_refinement():
-    from loomesh.registration import refine_affine, resize_transform
+    from loomesh.core.registration.homography import refine_affine, resize_transform
 
     points = np.array([[0.0, 0.0], [16.0, 12.0], [38.0, 29.0]])
     resized = _project(resize_transform((30, 39), (11, 14)), points)
@@ -148,7 +149,7 @@ def test_multiscale_affine_landmarks(tmp_path):
     import cv2
 
     from loomesh import ArtifactPaths
-    from loomesh.paths import PACKAGE_DIR
+    from loomesh.workflows.paths import PACKAGE_DIR
 
     ap = ArtifactPaths(tmp_path)
     ap.ensure_dirs()

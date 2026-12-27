@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from loomesh import pipeline
-from loomesh.portable import write_glb
+from loomesh.core.assets.gltf import write_glb
 from tools.asset_fixture import make_assets
 from tools.coverage_gate import BLENDER_EXPORT, checked_hits
 from tools.gltf import read_glb, validate_format, verify_mesh

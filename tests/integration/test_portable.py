@@ -6,8 +6,8 @@ import cv2
 import numpy as np
 import pytest
 
-from loomesh.manifest import digest
-from loomesh.portable import write_glb
+from loomesh.core.assets.gltf import write_glb
+from loomesh.workflows.manifest import digest
 from tools.asset_fixture import make_assets
 from tools.gltf import _array, _texture, read_glb, verify_mesh
 

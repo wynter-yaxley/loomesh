@@ -13,8 +13,8 @@ import psutil
 import pytest
 
 from loomesh import pipeline
-from loomesh.io_ply import exclusive
-from loomesh.manifest import read_current
+from loomesh.core.io_ply import exclusive
+from loomesh.workflows.manifest import read_current
 from tools.profile_run import profile
 from tools.synthetic import make_pair
 from tools.workload import accuracy

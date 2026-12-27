@@ -61,7 +61,7 @@ import loomesh
 assert Path(loomesh.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert loomesh.__version__ == '{version("loomesh")}'
 """
-    program += "import numpy, scipy, cv2, PIL, matplotlib, rawpy, loomesh.warp"
+    program += "import numpy, scipy, cv2, PIL, matplotlib, rawpy, loomesh.core.registration.mapping"
     subprocess.run([py, "-I", "-c", program], cwd=tmp_path, check=True)
     for flags in [["--help"], ["--dry-run", "--assets", "--render", "--flatten"]]:
         subprocess.run([cli, *flags], cwd=tmp_path, check=True)

@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 
 from loomesh import pipeline, step1_decode_dng
-from loomesh.manifest import digest, read_current
+from loomesh.workflows import prepare_photo
+from loomesh.workflows.manifest import digest, read_current
 from tools.synthetic import SPOTS, photo, scan
 
 
@@ -39,7 +40,7 @@ def test_synthetic_pipeline(tmp_path, monkeypatch):
     def execute(stage, cmd, work):
         if stage.name == "1":
             with monkeypatch.context() as patch:
-                patch.setattr(step1_decode_dng, "decode_dng", _camera)
+                patch.setattr(prepare_photo, "decode_dng", _camera)
                 patch.setattr(sys, "argv", cmd[1:])
                 step1_decode_dng.main()
         else:
@@ -82,7 +83,7 @@ def test_synthetic_pipeline(tmp_path, monkeypatch):
 
 def _verify_display(ap, ply, photo):
     from loomesh import PipelineConfig
-    from loomesh.display import relight
+    from loomesh.core.assets.display import relight
     from tools.gltf import read_glb, verify_mesh
 
     config = PipelineConfig(denoise_cloth=True, deshadow=True, glb_backend="python")

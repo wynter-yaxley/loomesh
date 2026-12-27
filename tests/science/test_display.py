@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from loomesh.display import cloth_normals, illumination, relight
+from loomesh.core.assets.display import denoise_cloth_normals, estimate_illumination_gain, relight
 
 
 def _encode(linear):
@@ -25,7 +25,7 @@ def test_cloth_only_denoising():
         v /= np.linalg.norm(v, axis=-1, keepdims=True)
         raw = np.rint((v + 1) * 127.5).astype("u1")
         saved = raw.copy()
-        out = cloth_normals(raw, valid, stitch, 0.15)
+        out = denoise_cloth_normals(raw, valid, stitch, 0.15)
         protected = ((x - 100) ** 2 + (y - 90) ** 2 <= 28**2) | (x <= 13) | (abs(y - 45) <= 3)
         np.testing.assert_array_equal(raw, saved)
         np.testing.assert_array_equal(out[protected], raw[protected])
@@ -36,7 +36,9 @@ def test_cloth_only_denoising():
             return np.degrees(np.arccos(np.clip(n @ reference, -1, 1))).mean()
 
         assert error(out) < 0.45 * error(raw)
-        np.testing.assert_array_equal(cloth_normals(raw, valid, ~np.zeros_like(valid), 0.15), raw)
+        np.testing.assert_array_equal(
+            denoise_cloth_normals(raw, valid, ~np.zeros_like(valid), 0.15), raw
+        )
 
 
 def test_illumination_compensation():
@@ -49,7 +51,7 @@ def test_illumination_compensation():
     raw = _encode(cloth * light[..., None])
     raw[~valid] = 0
     source = raw.copy()
-    gain = illumination(raw, valid, stitch, 0.15)
+    gain = estimate_illumination_gain(raw, valid, stitch, 0.15)
     out = relight(raw, gain)
     np.testing.assert_array_equal(raw, source)
     protected = (~valid) | stitch
@@ -71,15 +73,19 @@ def test_illumination_compensation():
     ring = ((x - 150) ** 2 + (y - 160) ** 2 < 50**2) & ~stitch
     alternate = source.copy()
     alternate[stitch] = [255, 255, 255]
-    np.testing.assert_array_equal(illumination(alternate, valid, stitch, 0.15)[ring], gain[ring])
-    np.testing.assert_array_equal(illumination(raw, valid, valid, 0.15), np.ones_like(gain))
+    np.testing.assert_array_equal(
+        estimate_illumination_gain(alternate, valid, stitch, 0.15)[ring], gain[ring]
+    )
+    np.testing.assert_array_equal(
+        estimate_illumination_gain(raw, valid, valid, 0.15), np.ones_like(gain)
+    )
     np.testing.assert_array_equal(relight(raw, np.ones_like(gain)), raw)
 
 
 def test_invalid_display_inputs():
     rgb = np.zeros((8, 9, 3), dtype="u1")
     keep = np.ones((8, 9), bool)
-    for func in [illumination, cloth_normals]:
+    for func in [estimate_illumination_gain, denoise_cloth_normals]:
         for image, mask, spacing in [
             (rgb[:2], keep, 0.15),
             (rgb.astype(float), keep, 0.15),

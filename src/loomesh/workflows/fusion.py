@@ -18,6 +18,7 @@ class Operation(NamedTuple):
     source: str = ""
     blender: bool = False
     ply: str = "raw_ply"
+    export: bool = False
 
 
 # Stage IDs remain stable in caches, standalone commands and historical evidence.
@@ -30,10 +31,14 @@ OPERATIONS = {
     "5a": Operation("bake_surface_assets", "step5_build_glb_assets.py", 3),
     "6a": Operation("flatten_surface", "step6_flatten_cloth.py", 3),
     "display": Operation("prepare_display_textures", "step_display.py"),
-    "5b": Operation("export_blender_assets", "step5_pack_and_verify_glb.py", 3, blender=True),
-    "6b": Operation("export_flat_blender_assets", "step6_pack_and_verify_flat_glb.py", 3, blender=True),
-    "5c": Operation("export_web_glb", "step_portable.py"),
-    "6c": Operation("export_flat_web_glb", "step_portable.py"),
+    "5b": Operation(
+        "export_blender_assets", "step5_pack_and_verify_glb.py", 3, blender=True, export=True
+    ),
+    "6b": Operation(
+        "export_flat_blender_assets", "step6_pack_and_verify_flat_glb.py", 3, blender=True, export=True
+    ),
+    "5c": Operation("export_web_glb", "step_portable.py", export=True),
+    "6c": Operation("export_flat_web_glb", "step_portable.py", export=True),
 }
 
 

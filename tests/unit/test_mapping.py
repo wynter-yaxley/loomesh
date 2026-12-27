@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from loomesh.warp import map_ply_grid_to_dng, sample_photo, selected_flow
+from loomesh.core.registration.mapping import map_ply_grid_to_dng, sample_photo, selected_flow
 
 
 def test_flow_homography_order():

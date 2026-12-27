@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from loomesh.asset_checks import verify_import
+from loomesh.core.assets.validation import verify_import
 
 
 def test_reimport_report():

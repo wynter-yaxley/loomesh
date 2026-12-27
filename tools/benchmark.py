@@ -11,9 +11,9 @@ from time import perf_counter, process_time
 import numpy as np
 import psutil
 
-from loomesh.geometry import pca_frame
-from loomesh.io_ply import write_colors
-from loomesh.warp import bilinear_sample_f32
+from loomesh.core.geometry import pca_frame
+from loomesh.core.io_ply import write_colors
+from loomesh.core.registration.mapping import bilinear_sample_f32
 
 
 def _peak(process):

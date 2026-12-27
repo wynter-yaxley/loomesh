@@ -6,16 +6,20 @@ import numpy as np
 import pytest
 import rawpy
 
-from loomesh import step1_decode_dng as dng
-from loomesh.core.imaging.dng import parse_gain_maps
+from loomesh.core.imaging.dng import M_D50_TO_D65, M_XYZ_TO_SRGB, parse_gain_maps
 from loomesh.core.imaging.features import extract_embroidery_response
-from loomesh.core.imaging.radiometry import correct_flat_field
-from loomesh.radiometry import calibrate, color_record, supports_gainmap
+from loomesh.core.imaging.radiometry import (
+    adjust_neutral_balance_inplace,
+    color_record,
+    correct_flat_field,
+    supports_gainmap,
+)
+from loomesh.workflows import prepare_photo as dng
 
 
 def _tags():
     body = struct.pack(">10I4dI4f", 0, 0, 32, 40, 0, 1, 1, 1, 2, 2, 1, 1, 0, 0, 1, 1, 1, 1, 1)
-    matrix = np.linalg.inv(dng.M_XYZ_TO_SRGB @ dng.M_D50_TO_D65)
+    matrix = np.linalg.inv(M_XYZ_TO_SRGB @ M_D50_TO_D65)
     return {
         "byte_order": "<",
         256: 40,
@@ -45,7 +49,7 @@ def test_decode_dispatch(tmp_path, monkeypatch):
     path = tmp_path / "ifd.dng"
     for endian, marker in (("<", b"II"), (">", b"MM")):
         path.write_bytes(marker + struct.pack(endian + "HIHHHI4B", 42, 8, 1, 33422, 1, 4, 0, 1, 1, 2))
-        header = dng._read_dng_tags(path)
+        header = dng.read_dng_tags(path)
         assert header["byte_order"] == endian and header[33422] == tags[33422]
     path.write_bytes(bytes(2568))
     monkeypatch.setattr(dng, "decode_dng_rawpy", lambda *_: "fallback")
@@ -69,7 +73,7 @@ def test_decode_dispatch(tmp_path, monkeypatch):
         def header_for_file(_, change=change):
             return tags | change
 
-        monkeypatch.setattr(dng, "_read_dng_tags", header_for_file)
+        monkeypatch.setattr(dng, "read_dng_tags", header_for_file)
         assert dng.decode_dng(path) == "fallback"
 
 
@@ -79,14 +83,14 @@ def test_no_neutral_reference(raw_backend):
         image = np.full((100, 100, 3), color, np.float32)
         image[0, :3] = 0.4
         before = image.copy()
-        result = calibrate(image, rawpy=raw_backend)
+        result = adjust_neutral_balance_inplace(image, rawpy=raw_backend)
         assert result["calibration"] == "insufficient_neutral"
         assert result["exposure_gain"] == 1 and result["wb_trim"] == [1] * 3
         np.testing.assert_array_equal(image, before)
     with pytest.raises(ValueError, match="non-finite"):
-        calibrate(np.full_like(image, np.nan), rawpy=raw_backend)
+        adjust_neutral_balance_inplace(np.full_like(image, np.nan), rawpy=raw_backend)
     neutral = np.repeat(np.linspace(0.2, 0.8, 10000).reshape(100, 100, 1), 3, axis=2)
-    status = calibrate(neutral, rawpy=raw_backend)
+    status = adjust_neutral_balance_inplace(neutral, rawpy=raw_backend)
     assert status["calibration"] == "neutral_median" and np.isfinite(neutral).all()
 
 
@@ -114,7 +118,7 @@ def test_linear_color_and_scale(tmp_path, monkeypatch):
     # Independent RGGB mosaic, unity gain map and neutral camera transform.
     raw = np.tile([[8064, 4064], [4064, 2064]], (16, 20)).astype("<u2")
     path.write_bytes(bytes(8) + raw.tobytes())
-    monkeypatch.setattr(dng, "_read_dng_tags", lambda _: _tags())
+    monkeypatch.setattr(dng, "read_dng_tags", lambda _: _tags())
     preview, record = dng.decode_dng(path, linear)
     assert record["crop_xywh"] == [2, 2, 35, 27] and record["scale_xy"] == [17 / 35, 13 / 27]
     assert record["gain_map_count"] == 1 and record["linear_dtype"] == "float32"
@@ -176,7 +180,7 @@ def test_gainmap_opcode_and_tiff_types(tmp_path):
     path = tmp_path / "tags.dng"
     path.write_bytes(b"no image")
     with pytest.raises(ValueError, match="invalid TIFF header"):
-        dng._read_dng_tags(path)
+        dng.read_dng_tags(path)
     path.write_bytes(
         b"II"
         + struct.pack("<HIH", 42, 8, 4)
@@ -186,6 +190,6 @@ def test_gainmap_opcode_and_tiff_types(tmp_path):
         + struct.pack("<HHII", 1, 55, 1, 0)
         + struct.pack("<II", 3, 2)
     )
-    tags = dng._read_dng_tags(path)
+    tags = dng.read_dng_tags(path)
     assert tags[271] == "ABC" and tags[282] == [1.5] and tags[51009] == bytes(4)
     assert 1 not in tags
