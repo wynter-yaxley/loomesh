@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STAGE_DIR = "src/loomesh/applications/stages"
 BLENDER_SCENE = "src/loomesh/applications/blender_scene.py"
+BLENDER_STITCHES = "src/loomesh/applications/stitch_scene.py"
 BLENDER_EXPORT = f"{STAGE_DIR}/export_blender_assets.py"
 BLENDER_PREVIEW = f"{STAGE_DIR}/render_scan_preview.py"
 STAGES = sorted(
@@ -111,7 +112,7 @@ def measure(base):
         changes = diff_lines(diff("-U0", "--diff-filter=AM"))
         added = set(diff("--name-only", "--diff-filter=A").splitlines())
     # These files are measured by Blender's embedded interpreter and gated there.
-    for path in (BLENDER_EXPORT, BLENDER_PREVIEW, BLENDER_SCENE):
+    for path in (BLENDER_EXPORT, BLENDER_PREVIEW, BLENDER_SCENE, BLENDER_STITCHES):
         changes.pop(path, None)
     hit, total = checked_hits(files, changes, added)
     summary = report["totals"]

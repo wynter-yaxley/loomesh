@@ -12,11 +12,13 @@ flowchart TB
   subgraph A["Applications · 接收请求，接入外部程序"]
     cli["终端入口 · loomesh / python -m loomesh<br/>cli · options"]
     launch["独立阶段 · stages"]
+    editor["可编辑针迹场景 · stitch_scene"]
     blender["Blender 打包、回导与渲染<br/>export_blender_assets · render_scan_preview · cycles"]
   end
   api["公开 API · plan / run"]
   subgraph W["Workflows · 安排工作，核对结果"]
     plan["融合计划 · fusion"]
+    study["独立实验 · reconstruction"]
     run["隔离执行 · runner"]
     cache["目录、源码摘要与成功快照<br/>paths · sources · manifest"]
     tasks["显影与扫描投影 · 全局与局部配准 · 烘焙 · 展平"]
@@ -28,9 +30,14 @@ flowchart TB
     align["寻找对应位置<br/>registration"]
     surface["估计底布与校正浮雕<br/>surface"]
     asset["网格、贴图、GLB 与核验<br/>assets"]
+    stitches["纹理方向、直针和交叠 · stitches"]
     base["配置、坐标、滤波与文件格式<br/>contracts · geometry · filters · files · io_ply"]
   end
   user --> cli --> api
+  cli -->|reconstruct| study
+  study --> stitches
+  study -.-> editor
+  stitches --> asset
   user --> api
   api --> plan
   api --> run
@@ -57,6 +64,7 @@ flowchart TB
 | 网格、UV、法线、展示修正与 GLB | [assets](../src/loomesh/core/assets/) | 展示修正不回写科研主档 |
 | 启用目标、安排步骤与恢复运行 | [fusion.py](../src/loomesh/workflows/fusion.py) · [runner.py](../src/loomesh/workflows/runner.py) | 先检查输入、参数、源码、上游和产物，再决定复用 |
 | 命令、Blender 和设备选择 | [applications](../src/loomesh/applications/) | 仅在 Blender 进程使用 bpy |
+| 从展平 GLB 推断可编辑直针 | [stitches](../src/loomesh/core/stitches/) · [reconstruction.py](../src/loomesh/workflows/reconstruction.py) | [显式实验](stitch-reconstruction.md)，独立目录，不修改融合计划和科研主档 |
 
 ## 按数据看执行顺序
 

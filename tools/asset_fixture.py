@@ -6,6 +6,31 @@ import cv2
 import numpy as np
 
 from loomesh import ArtifactPaths
+from loomesh.core.assets.gltf import write_glb
+
+
+def stitch_chart(folder):
+    """A 19.2 mm patch with horizontal ridges, cloth border and a clipped corner."""
+    mesh = _grid(9, True)
+    mesh["vertices"] *= 0.12
+    mesh["vertices"][:, 2] = mesh["vertices"][:, 0] * 0.03
+    mesh["vertices"] = mesh["vertices"][:-1]
+    mesh["uvs"] = mesh["uvs"][:-1]
+    mesh["faces"] = mesh["faces"][:-2]
+    y, x = np.indices((128, 128))
+    patch = (abs(x - 64) < 48) & (abs(y - 64) < 36)
+    albedo = np.full((128, 128, 3), 225, "u1")
+    albedo[patch] = np.array([160, 110, 70]) + np.rint(20 * np.sin(1.6 * y[patch, None]))
+    normal = np.full_like(albedo, [255, 128, 128])
+    normal[patch, 1] = 128 + 40 * np.sin(1.6 * y[patch])
+    rough = np.full_like(albedo, [0, 225, 0])
+    rough[patch, 1] = 130
+    paths = tuple(folder / f"{name}.png" for name in ("color", "rough", "normal"))
+    for path, pixels in zip(paths, (albedo, rough, normal), strict=True):
+        cv2.imencode(".png", pixels)[1].tofile(path)
+    source = folder / "patch.glb"
+    write_glb(source, mesh, paths)
+    return source
 
 
 def _grid(n, flat):

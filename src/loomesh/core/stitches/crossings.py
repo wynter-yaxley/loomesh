@@ -1,0 +1,190 @@
+"""Resolve supported crossing orders without curving the straight spans."""
+
+import cv2
+import numpy as np
+from scipy.spatial import KDTree
+
+from .model import ACCENT, FOLD, PITCH, Chart, Guide, Stitches
+from .orientation import gaussian as blur
+
+
+def _intersections(start, end):
+    # Any two intersecting segments have at least one pair of samples within
+    # a single sampling interval. Refine broad-phase candidates analytically.
+    v = end - start
+    span = np.linalg.norm(v, axis=1)
+    count = np.maximum(1, np.ceil(span / 1.2).astype(int))
+    sid = np.repeat(np.arange(len(v)), count + 1)
+    stop = np.cumsum(count + 1)
+    t = (np.arange(len(sid)) - (stop - count - 1)[sid]) / count[sid]
+    points = start[sid] + t[:, None] * v[sid]
+    sample_pairs = KDTree(points).query_pairs(1.20001, output_type="ndarray")
+    first, second = sid[sample_pairs].T
+    codes = np.unique(first[first != second] * len(v) + second[first != second])
+    a, b = np.divmod(codes, len(v))
+
+    def cross(x, y):
+        return x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]
+
+    det = cross(v[a], v[b])
+    keep = np.abs(det) > np.sin(np.deg2rad(18)) * span[a] * span[b]
+    a, b, det = a[keep], b[keep], det[keep]
+    diff = start[b] - start[a]
+    ta = cross(diff, v[b]) / det
+    tb = cross(diff, v[a]) / det
+    keep = (ta > 0.005) & (ta < 0.995) & (tb > 0.005) & (tb < 0.995)
+    return a[keep], b[keep], ta[keep], tb[keep]
+
+
+def _evidence(tex, norm, height):
+    # Compare local orientation evidence with each candidate axis. This
+    # tensor does not use the inpainted guide that generated the stitches.
+
+    mono = cv2.cvtColor(tex, cv2.COLOR_BGR2GRAY).astype("f4") / 255
+    band = blur(mono, 0.6) - blur(mono, 2.5)
+    dx = cv2.Sobel(band, cv2.CV_32F, 1, 0)
+    dy = cv2.Sobel(band, cv2.CV_32F, 0, 1)
+    u, v = cv2.split(norm - blur(norm, 2.2))
+    xx = dx**2 + 0.8 * u**2
+    yy = dy**2 + 0.8 * v**2
+    xy = dx * dy + 0.8 * u * v
+    director = blur(np.dstack((yy - xx, -2 * xy)), 2.0) / (blur(xx + yy, 2.0)[..., None] + 0.002)
+    return director, blur(tex.astype("f4"), 0.8), blur(height, 1.2)
+
+
+def _support(centre, axis, bgr, fields):
+    director, tex, h = fields
+
+    def at(xy):
+        x, y = np.rint(xy).astype(int).T
+        return y, x
+
+    pos = at(centre)
+    double = np.column_stack((axis[:, 0] ** 2 - axis[:, 1] ** 2, 2 * axis[:, 0] * axis[:, 1]))
+    matching = np.sum(director[pos] * double, axis=1)
+    # A visible surface tends to have a consistent color and a continuous
+    # height profile through a crossing, even if depth itself is biased.
+    error = np.linalg.norm(tex[pos] - bgr, axis=1)
+    m, p = at(centre - 3 * axis), at(centre + 3 * axis)
+    miss = np.abs(2 * h[pos] - h[m] - h[p])
+    color_fit = np.exp(-error / 42.0)
+    height_fit = np.exp(-miss / 0.07)
+    return 0.42 * matching + 0.42 * color_fit + 0.16 * height_fit
+
+
+def _project(first, second, gap, weight, lower, upper):
+    # Relax all competing inequalities together. Every correction is a
+    # single vertical translation for a complete stitch, never a local kink.
+    offsets = np.zeros_like(lower)
+    n = len(lower)
+    wsum = np.bincount(first, weight, minlength=n) + np.bincount(second, weight, minlength=n)
+    for _ in range(28):
+        need = weight * np.maximum(gap - offsets[first] + offsets[second], 0)
+        force = np.bincount(first, need, minlength=n) - np.bincount(second, need, minlength=n)
+        offsets = np.clip(offsets + 0.75 * force / np.maximum(wsum, 0.01), lower, upper)
+    return offsets
+
+
+def _solve(first, second, gap, w, floor, dz):
+    offset = _project(first, second, gap + 0.005, w, floor, 0.14)
+    # A least-squares compromise on clearance can still reverse a crossing.
+    # Prioritize order over thickness for the remaining violations. Maintain
+    # the same full-stitch displacement and cloth-plane limits.
+    provisional = dz + offset[first] - offset[second]
+    for _ in range(6):
+        conflicts = np.flatnonzero(dz + offset[first] - offset[second] < 0.006)
+        if not len(conflicts):
+            break
+        for j in conflicts[np.argsort(-w[conflicts])]:
+            u, v = first[j], second[j]
+            deficit = max(0.0, 0.006 - dz[j] - offset[u] + offset[v])
+            rise = min(0.14 - offset[u], 0.5 * deficit)
+            drop = min(offset[v] - floor[v], deficit - rise)
+            offset[u] += min(0.14 - offset[u], deficit - drop)
+            offset[v] -= drop
+
+    return offset, provisional
+
+
+def resolve(stitches: Stitches, chart: Chart, guide: Guide) -> tuple[dict, dict]:
+    """Assign supported orders and translate each whole stitch in place."""
+    xyz, widths, lengths, labels, bgr = (
+        stitches.xyz,
+        stitches.widths,
+        stitches.lengths,
+        stitches.labels,
+        stitches.bgr,
+    )
+    off = stitches.offsets
+    lo, hi = off[:-1], off[1:] - 1
+    start, end = xyz[lo], xyz[hi]
+    a, b, ta, tb = _intersections(start[:, :2], end[:, :2])
+    axis = (end - start)[:, :2] * [1, -1]
+    axis /= np.linalg.norm(axis, axis=1, keepdims=True)
+    centre = (start[a] + ta[:, None] * (end[a] - start[a]))[:, :2] / [
+        PITCH,
+        -PITCH,
+    ] + chart.origin
+    cues = _evidence(chart.bgr, chart.slopes, chart.height)
+    raw = _support(centre, axis[a], bgr[a], cues) - _support(centre, axis[b], bgr[b], cues)
+    px, py = np.rint(centre).astype(int).T
+    face = guide.labels[py, px]
+    # Folds and accents have an explicit foreground hypothesis. Elsewhere
+    # the same direction, color and relief tests apply without a layer bonus.
+    special = np.isin(guide.families[face], [FOLD, ACCENT]) & (labels[a] != labels[b])
+    prior = 0.34 * special * ((labels[a] == face).astype(float) - (labels[b] == face))
+    margin = raw + prior
+    keep = (np.abs(margin) > 0.185) & ~((raw * prior < 0) & (np.abs(raw) > 0.24))
+    ready = np.flatnonzero(keep)
+    first = np.where(margin > 0, a, b)[keep]
+    second = np.where(margin > 0, b, a)[keep]
+
+    # Radius is piecewise linear along each saved poly spline, including tips.
+    p = xyz[:, :2]
+    unit = p[hi] - p[lo]
+    sid = np.repeat(np.arange(len(lo)), lengths)
+    param = np.sum((p - p[lo[sid]]) * unit[sid], axis=1) / np.sum(unit**2, axis=1)[sid]
+
+    def getradius(index, t):
+        return np.interp(index * 2 + t, sid * 2 + param, widths)
+
+    ra = getradius(a, ta)
+    rb = getradius(b, tb)
+    dz = (start[a, 2] + ta * (end[a, 2] - start[a, 2])) - (start[b, 2] + tb * (end[b, 2] - start[b, 2]))
+    dz *= np.sign(margin)
+    gap = ra + rb - dz
+    # Use the intersection's priority only after the support check.
+    w = np.abs(margin[keep])
+    floor = np.maximum(-0.14, np.maximum.reduceat(widths - xyz[:, 2], lo) + 0.004)
+    offset, provisional = _solve(first, second, gap[keep], w, floor, dz[keep])
+    xyz[:, 2] += offset[sid]
+    after = dz[keep] + offset[first] - offset[second]
+    # Keep low support candidates in the report, without assigning an order.
+    contacts = {
+        "a": a,
+        "b": b,
+        "ta": ta,
+        "tb": tb,
+        "uv_grid": centre,
+        "support_difference": raw,
+        "region_bonus": prior,
+        "accepted": keep,
+        "upper": np.where(keep, np.where(margin > 0, a, b), -1),
+        "z_shift_mm": offset,
+        "provisional_dz_mm": provisional,
+        "final_dz_mm": after,
+        "clearance_before_mm": -gap[keep],
+        "clearance_after_mm": after - ra[keep] - rb[keep],
+    }
+    report = {
+        "candidates": len(a),
+        "resolved": len(ready),
+        "uncertain": int((~keep).sum()),
+        "with_region_hint": int(np.count_nonzero(keep & (prior != 0))),
+        "predicted_order_met_before": int(np.sum(dz[keep] > 0)),
+        "predicted_order_met_after": int(np.sum(after > 0)),
+        "full_clearance_before": int(np.sum(gap[keep] <= 0)),
+        "full_clearance_after": int(np.sum(after >= ra[keep] + rb[keep])),
+        "max_vertical_adjustment_mm": round(float(np.abs(offset).max()), 6),
+    }
+    return contacts, report

@@ -105,6 +105,16 @@ Use `--assets` for the original mesh, `--flatten` for the flattened mesh, or bot
 
 Both corrections are opt-in and preserve the original bakes, decoded image and research PLYs. Illumination estimation can confuse slow dye variations with shadows. Use `--web-max-texture 1024` to limit embedded textures while retaining the mesh. See `qa/web_glb*.json` for texture resampling errors and file size.
 
+## Editable stitches from a flattened GLB (experimental)
+
+```sh
+loomesh reconstruct flat.glb --output study
+```
+
+Open `study/stitches.blend` to edit individual straight splines. The source mesh is packed as a hidden reference. Use a new output directory for each run. Select Blender with `--blender PATH` or `BLENDER_BIN`, or use `--analysis-only` to write arrays and a report without Blender. An optional `--guide FILE.npz` supplies source-bound regions and orientation hints.
+
+This separate workflow expects a single regular metric UV chart and embedded LooMesh textures. Automatic regions are connected components. Stitch endpoints, widths and crossing orders are hypotheses. See the [input contract, Python API and limitations](docs/stitch-reconstruction.md).
+
 ## Reproducible runs
 
 Use `loomesh --artifact-dir ./artifact --flatten-ply --lam2 4` for a research PLY without Blender.

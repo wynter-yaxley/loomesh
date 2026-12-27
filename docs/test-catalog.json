@@ -870,6 +870,66 @@
       "acceptance": "分块累计与独立计数一致"
     },
     {
+      "milestone": "R1",
+      "suite": "science",
+      "id": "STITCH-01",
+      "gates": {
+        "core": "tests/science/test_stitches.py::test_straight_spans"
+      },
+      "fixture": "带水平脊纹、裁角和已知平面斜率的 GLB",
+      "acceptance": "检验三维共线、主轴、收针与半径，校验报告摘要并拒绝覆盖"
+    },
+    {
+      "milestone": "R1",
+      "suite": "science",
+      "id": "STITCH-02",
+      "gates": {
+        "core": "tests/science/test_stitches.py::test_guided_layers"
+      },
+      "fixture": "可分层的前景、折面轮廓与显式色板",
+      "acceptance": "引导绑定输入，隔离图层，拒绝错配、无效和不可成针的掩码"
+    },
+    {
+      "milestone": "R1",
+      "suite": "science",
+      "id": "STITCH-03",
+      "gates": {
+        "core": "tests/science/test_stitches.py::test_crossing_order"
+      },
+      "fixture": "已知交叉、无支持交叉与不可满足的高度差",
+      "acceptance": "保留未知、报告冲突、整针平移不改变方向"
+    },
+    {
+      "milestone": "R1",
+      "suite": "science",
+      "id": "STITCH-04",
+      "gates": {
+        "core": "tests/science/test_stitches.py::test_metric_chart_contract"
+      },
+      "fixture": "破损、非仿射、重叠和超限的 UV 网格",
+      "acceptance": "拒绝几何和纹理无效的 GLB"
+    },
+    {
+      "milestone": "R1",
+      "suite": "science",
+      "id": "STITCH-05",
+      "gates": {
+        "core": "tests/science/test_stitches.py::test_failed_reconstruction"
+      },
+      "fixture": "破损容器与 Blender 失败",
+      "acceptance": "向上传递失败，不发布部分目录"
+    },
+    {
+      "milestone": "R1",
+      "suite": "blender",
+      "id": "STITCH-06",
+      "gates": {
+        "blender": "tests/blender/test_stitches.py::test_reopen_stitches"
+      },
+      "fixture": "独立 Blender 进程重新打开合成作品",
+      "acceptance": "核对原生直针坐标、半径、图层、内嵌参考和实际进程覆盖"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",

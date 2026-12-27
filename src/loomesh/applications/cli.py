@@ -16,7 +16,10 @@ from loomesh.workflows.fusion import Plan
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Map a DNG photo to a PLY scan and optionally build assets.")
+    p = argparse.ArgumentParser(
+        description="Map a DNG photo to a PLY scan and optionally build assets.",
+        epilog="For experimental GLB to editable stitches, see loomesh reconstruct --help.",
+    )
     p.add_argument(
         "--artifact-dir", type=Path, help="Artifact root (LOOMESH_ARTIFACT_DIR or ./artifact)"
     )
@@ -83,7 +86,36 @@ def from_args(args: argparse.Namespace) -> Plan:
     )
 
 
+def _reconstruct(argv: list[str]) -> None:
+    from loomesh.workflows.reconstruction import reconstruct
+
+    p = argparse.ArgumentParser(
+        prog="loomesh reconstruct",
+        description="Infer editable straight stitches from a flattened LooMesh GLB (experimental).",
+    )
+    p.add_argument("source", type=Path, help="Self-contained metric GLB")
+    p.add_argument("--output", type=Path, required=True, help="New output directory")
+    p.add_argument("--guide", type=Path, help="Optional source-bound NPZ with region hints")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--analysis-only", action="store_true", help="Write arrays and report without Blender"
+    )
+    mode.add_argument("--blender", type=Path, help="Blender executable (BLENDER_BIN or PATH)")
+    args = p.parse_args(argv)
+    try:
+        result = reconstruct(**vars(args))
+    except (OSError, ValueError, RuntimeError) as error:
+        p.error(str(error))
+    print(
+        f"Inferred {result['stitches']} stitches in {result['layers']} layers. See {args.output / 'report.json'}"
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["reconstruct"]:
+        _reconstruct(argv[1:])
+        return
     p = parser()
     args = p.parse_args(argv)
     try:

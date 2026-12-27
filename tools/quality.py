@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 74, "bench": 3, "blender": 4, "private": 2}
+MINIMUM_CASES = {"core": 79, "bench": 3, "blender": 5, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
 
 
