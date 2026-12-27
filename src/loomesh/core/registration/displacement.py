@@ -3,25 +3,27 @@
 import cv2
 import numpy as np
 
-from loomesh.core.registration.mapping import bilinear_sample_f32
-
 
 def _spread(points, shape):
     hull = cv2.convexHull(points.astype("f4"))
     return cv2.contourArea(hull) / float(shape[0] * shape[1])
 
 
-def _interpolate(points, values, shape, smoothing, limit, spacing):
-    """Evaluate on quarter-scale pixel centers and taper far from measured support."""
+def _fit(points, values, smoothing, spacing):
     from scipy.interpolate import RBFInterpolator
 
+    return RBFInterpolator(
+        points, values, kernel="thin_plate_spline", degree=1, smoothing=smoothing * (0.15 / spacing) ** 2
+    )
+
+
+def _interpolate(points, values, shape, smoothing, limit, spacing):
+    """Evaluate on quarter-scale pixel centers and taper far from measured support."""
     h, w = shape
     qh, qw = max(2, round(h / 4)), max(2, round(w / 4))
     y, x = np.indices((qh, qw))
     xy = np.column_stack(((x.ravel() + 0.5) * w / qw - 0.5, (y.ravel() + 0.5) * h / qh - 0.5))
-    fit = RBFInterpolator(
-        points, values, kernel="thin_plate_spline", degree=1, smoothing=smoothing * (0.15 / spacing) ** 2
-    )
+    fit = _fit(points, values, smoothing, spacing)
     grid = fit(xy).reshape(qh, qw, 2).astype("f4")
     mask = np.ones((qh, qw), np.uint8)
     for px, py in points:
@@ -57,6 +59,29 @@ def _invalid(p, v, shape, limit):
     return None
 
 
+def _split(p, footprint):
+    if not footprint:  # Point correspondences without image windows.
+        hold = np.arange(len(p)) % 5 == 2
+        return ~hold, hold
+    # A strip along the longer axis, with a full search-window guard band.
+    axis = np.argmax(np.ptp(p, axis=0))
+    coord = p[:, axis]
+    positions = np.unique(coord)
+    distance = np.abs(coord - positions[len(positions) // 2])
+    return distance >= footprint, distance == 0
+
+
+def _controls(p, v, spacing, limit):
+    if len(p) < 6:
+        return p, v
+    keep = _inliers(p, v, spacing) & (np.linalg.norm(v, axis=1) <= limit)
+    return p[keep], v[keep]
+
+
+def _supported(train):
+    return len(train) >= 6 and np.linalg.matrix_rank(train - train.mean(axis=0)) == 2
+
+
 def fit_displacement_rbf(
     points: np.ndarray,
     shifts: np.ndarray,
@@ -66,6 +91,7 @@ def fit_displacement_rbf(
     *,
     trusted: bool,
     spacing: float = 0.15,
+    footprint: int = 0,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """Only accept smooth residuals which improve independent development matches."""
     if not trusted:
@@ -82,26 +108,31 @@ def fit_displacement_rbf(
     if reason:
         return fallback(reason)
     # Split before neighborhood filtering so held-out displacements cannot influence the fit.
-    hold = np.arange(len(p)) % 5 == 2
-    train, target = p[~hold], v[~hold]
-    keep = _inliers(train, target, spacing) & (np.linalg.norm(target, axis=1) <= limit)
-    train, target = train[keep], target[keep]
+    fit, hold = _split(p, footprint)
+    train, target = _controls(p[fit], v[fit], spacing, limit)
     report.update(n_patches_kept=len(train), n_validation=int(hold.sum()))
-    if len(train) < 6 or np.linalg.matrix_rank(train - train.mean(axis=0)) < 2:
+    if not _supported(train):
         return fallback("rank_or_support")
     area = _spread(train, shape)
     report["control_coverage"] = area
     if area < 0.02:
         return fallback("local_support")
-    dx, dy = _interpolate(train, target, shape, smoothing, limit, spacing)
-    minimum = float(jacobian(dx, dy).min())
-    if not np.isfinite(minimum) or minimum <= 0:
-        return fallback("foldover")
-    predicted = np.column_stack([bilinear_sample_f32(a, *p[hold].T) for a in (dx, dy)])
+    predicted = _fit(train, target, smoothing, spacing)(p[hold])
+    predicted *= np.minimum(1, limit / np.maximum(np.linalg.norm(predicted, axis=1), 1e-6))[:, None]
     before = float(np.median(np.linalg.norm(v[hold], axis=1)))
     after = float(np.median(np.linalg.norm(predicted - v[hold], axis=1)))
-    report.update(validation_before_px=before, validation_after_px=after, candidate_jac_min=minimum)
+    report.update(validation_before_px=before, validation_after_px=after)
     if before - after <= max(0.0075 / spacing, 0.05 * before):
         return fallback("no_heldout_improvement")
+    if footprint:
+        train, target = _controls(p, v, spacing, limit)
+        if not _supported(train):
+            return fallback("rank_or_support")
+        report.update(n_patches_kept=len(train), control_coverage=_spread(train, shape))
+    dx, dy = _interpolate(train, target, shape, smoothing, limit, spacing)
+    minimum = float(jacobian(dx, dy).min())
+    report["candidate_jac_min"] = minimum
+    if not np.isfinite(minimum) or minimum <= 0:
+        return fallback("foldover")
     report.update(mode="homog_plus_rbf", reason="heldout_improvement")
     return dx, dy, report

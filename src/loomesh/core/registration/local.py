@@ -13,6 +13,7 @@ from loomesh.core.registration.matching import (
     displacement_grid,
     masked_ncc,
     match_patches_ncc,
+    patch_radii,
     project_to_scan,
 )
 
@@ -76,10 +77,27 @@ def refine_local_alignment(
     quality = check_homography(H, normal_hf.shape, photo.solid.shape, score, gap)
     points, shifts = match_patches_ncc(ply_sub, w_m37_h, inner_clean, spacing)
     dx, dy, decision = fit_displacement_rbf(
-        points, shifts, normal_hf.shape, smoothing, limit_px, trusted=bool(quality), spacing=spacing
+        points,
+        shifts,
+        normal_hf.shape,
+        smoothing,
+        limit_px,
+        trusted=bool(quality),
+        spacing=spacing,
+        footprint=2 * sum(patch_radii(spacing)),
     )
-    x, y = displacement_grid(dx, dy)
-    corrected = PhotoFeatures(*(displace_features(arr, x, y) for arr in projected))
+    corrected = projected
+    if decision["mode"] == "homog_plus_rbf":
+        x, y = displacement_grid(dx, dy)
+        candidate = PhotoFeatures(*(displace_features(arr, x, y) for arr in projected))
+        support = project_to_scan(np.ones(photo.solid.shape, "f4"), H, normal_hf.shape)
+        common = inner_clean & (support == 1) & (displace_features(support, x, y) == 1)
+        if masked_ncc(ply_sub, candidate.edge_mix, common) > masked_ncc(ply_sub, w_m37_h, common):
+            corrected = candidate
+        else:
+            dx.fill(0)
+            dy.fill(0)
+            decision.update(mode="homog", reason="no_common_support_improvement")
     metrics = _metrics(scan, projected, corrected, dx, dy)
     metrics.update(quality)
     metrics.update(decision)

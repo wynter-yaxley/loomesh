@@ -86,6 +86,11 @@ def _match_window(tmpl, win, search_r):
         return None
     res = np.nan_to_num(cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED), nan=-1.0)
     _, ncc_best, _, (lx, ly) = cv2.minMaxLoc(res)
+    # Exclude the subpixel neighbourhood, not a second repeat of the motif.
+    peaks = res == cv2.dilate(res, np.ones((3, 3), np.uint8))
+    peaks[max(0, ly - 2) : ly + 3, max(0, lx - 2) : lx + 3] = False
+    if np.any(peaks & (res >= ncc_best - 0.02)):
+        return None
     dx = lx + _subpixel_offset(res[ly], lx) - search_r
     dy = ly + _subpixel_offset(res[:, lx], ly) - search_r
     if ncc_best < 0.35 or abs(dx) >= search_r - 1.5 or abs(dy) >= search_r - 1.5:
@@ -93,13 +98,17 @@ def _match_window(tmpl, win, search_r):
     return float(dx), float(dy)
 
 
+def patch_radii(spacing: float) -> tuple[int, int]:
+    return max(2, round(9.0 / spacing)), max(2, round(3.3 / spacing))
+
+
 def match_patches_ncc(
     scan: np.ndarray, warped_photo: np.ndarray, interior: np.ndarray, spacing: float = 0.15
 ) -> tuple[np.ndarray, np.ndarray]:
     """Find sparse correspondences with subpixel offsets in (column, row) order."""
     H_p, W_p = scan.shape
-    step = patch_half = max(2, round(13.5 / spacing))
-    search_r = max(2, round(3.3 / spacing))
+    patch_half, search_r = patch_radii(spacing)
+    step = patch_half
     sigma = 0.15 / spacing
 
     p_match = cv2.GaussianBlur(scan, (0, 0), sigma)

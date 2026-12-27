@@ -204,7 +204,7 @@ def test_sparse_matches_recover_offset_and_reject_boundary_peaks():
     support = np.ones_like(image, bool)
     shifted = np.roll(image, (-2, 4), axis=(0, 1))
     points, shifts = match_patches_ncc(image, shifted, support)
-    assert points.shape == (9, 2)
+    assert points.shape == (25, 2)
     np.testing.assert_allclose(shifts - [4, -2], 0, atol=0.05)
     half = image[::2, ::2].copy()
     centers, offsets = match_patches_ncc(
