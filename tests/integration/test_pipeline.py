@@ -375,10 +375,13 @@ def test_selected_interpreter_identity(inputs, fake, monkeypatch):
     calls = []
 
     def probe(command, **kwargs):
-        calls.append(command[0])
-        return json.dumps(["other-version", {"pillow": "other"}])
+        calls.append(command[:2])
+        package = runner.PACKAGE_DIR if command[0] == "alternate" else inputs["artifact_dir"]
+        return json.dumps(["other-version", str(package), {"pillow": "other"}])
 
     monkeypatch.setattr(subprocess, "check_output", probe)
     result = run(plan(**inputs, python="alternate"))
-    assert calls == ["alternate"]
+    assert calls == [["alternate", "-I"]]
+    with pytest.raises(ValueError, match="different LooMesh"):
+        run(plan(**inputs, python="wrong"))
     assert result["stages"]["1"]["parameters"]["backend"]["pillow"] == "other"

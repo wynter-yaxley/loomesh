@@ -29,6 +29,11 @@ from loomesh.workflows.paths import PACKAGE_DIR, ArtifactPaths
 from loomesh.workflows.sources import source_digests
 
 
+def _python(executable):
+    # An alternate environment must resolve its own installed wheel and dependencies.
+    return [executable] if executable == sys.executable else [executable, "-I"]
+
+
 def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
     op = stage.operation
     cmd = (
@@ -42,7 +47,7 @@ def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
             "--",
         ]
         if op.blender
-        else [task.python, "-m", f"loomesh.applications.stages.{op.module}"]
+        else [*_python(task.python), "-m", f"loomesh.applications.stages.{op.module}"]
     )
     cmd.extend(["--artifact-dir", str(work.root)])
     if op.source == "dng":
@@ -75,8 +80,7 @@ def preview(task: Plan) -> None:
 
 def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
     print(f"[{stage.name}] {stage.operation.module}: {subprocess.list2cmdline(cmd)}", flush=True)
-    # Resolve -m from the same source tree we hashed, even with a different interpreter.
-    result = subprocess.run(cmd, cwd=None if stage.operation.blender else PACKAGE_DIR.parent)
+    result = subprocess.run(cmd)
     if result.returncode:
         raise RuntimeError(f"stage {stage.name} failed with exit code {result.returncode}")
 
@@ -104,6 +108,10 @@ def _validate_report(stage, folder):
         raise RuntimeError(f"{stage.name}: incomplete Blender verification")
 
 
+def _package_files(package):
+    return {p.relative_to(package): digest(p) for p in package.rglob("*.py")}
+
+
 def _backend(blender, task):
     from importlib.metadata import version
 
@@ -121,9 +129,14 @@ def _backend(blender, task):
     else:
         probe = (
             "import sys,json\nfrom importlib.metadata import version\n"
-            "print(json.dumps([sys.version, {k:version(k) for k in sys.argv[1:]}]))"
+            "from loomesh.workflows.paths import PACKAGE_DIR\n"
+            "print(json.dumps([sys.version, str(PACKAGE_DIR), {k:version(k) for k in sys.argv[1:]}]))"
         )
-        runtime, packages = json.loads(subprocess.check_output([task.python, "-c", probe, *libraries]))
+        runtime, package, packages = json.loads(
+            subprocess.check_output([*_python(task.python), "-c", probe, *libraries])
+        )
+        if Path(package) != PACKAGE_DIR and _package_files(Path(package)) != _package_files(PACKAGE_DIR):
+            raise ValueError("selected Python has different LooMesh sources")
     return {"python": key_for([task.python, runtime]), **packages}
 
 

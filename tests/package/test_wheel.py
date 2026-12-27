@@ -81,10 +81,13 @@ assert loomesh.__version__ == '{version("loomesh")}'
 def test_sdist_to_wheel(installs):
     outputs = []
     for cli, wheel in installs:
+        # Drive the second wheel through the first interpreter without injecting its site-packages.
+        interpreter = installs[0][0].with_name("python.exe" if os.name == "nt" else "python")
+        args = ["--python", str(interpreter)] if cli != installs[0][0] else []
         folder = wheel.parent / "synthetic run"
         make_pair(folder)
         subprocess.run(
-            [cli, "--artifact-dir", folder, "--flatten-ply"], cwd=folder, check=True, timeout=300
+            [cli, *args, "--artifact-dir", folder, "--flatten-ply"], cwd=folder, check=True, timeout=300
         )
         report = json.loads((folder / ".loomesh/current.json").read_bytes())
         assert set(report["stages"]) == {"1", "2", "3a", "3b", "6a"}

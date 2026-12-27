@@ -30,7 +30,7 @@ def plan(
     ap = ArtifactPaths(artifact_dir, ply, dng)
     cfg = config or PipelineConfig()
     stages = plan_fusion(ap, cfg, targets, skip)
-    # Python stages run from the package parent. Keep relative venv paths and their symlinks.
+    # Keep relative venv paths and their symlinks.
     interpreter = os.path.abspath(python) if os.path.dirname(python) else str(python)
     return Plan(ap, cfg, stages, frozenset(skip), interpreter, str(blender or resolve_blender()), force)
 
