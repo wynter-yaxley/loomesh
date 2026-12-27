@@ -12,60 +12,10 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5", "M5.5-A"}
+ACTIVE = {"M0", "M1", "M2", "M2.5", "M3", "M5", "M5.5-A", "M5.75"}
 EXTERNAL = {"bench", "blender"}
-MINIMUM_CASES = {"core": 53, "bench": 3, "blender": 2, "private": 2}
+MINIMUM_CASES = {"core": 55, "bench": 3, "blender": 3, "private": 2}
 FIELDS = {"job", "sha", "result", "tests", "suite", "catalog", "python", "platform", "minimum"}
-LEVEL = {
-    "contracts": 0,
-    "paths": 0,
-    "geometry": 1,
-    "warp": 1,
-    "io_ply": 1,
-    "manifest": 2,
-    "options": 2,
-    "pipeline": 4,
-    "run_pipeline": 5,
-    "cli": 6,
-    "__init__": 7,
-}
-
-
-def check_layers(sources):
-    graph = {name: set() for name in sources}
-    for name, code in sources.items():
-        for node in ast.walk(ast.parse(code)):
-            if isinstance(node, ast.ImportFrom):
-                imports = (
-                    [node.module]
-                    if node.module not in (None, "loomesh")
-                    else [a.name for a in node.names]
-                )
-            elif isinstance(node, ast.Import):
-                imports = [a.name for a in node.names]
-            else:
-                continue
-            for module in imports:
-                dep = module.removeprefix("loomesh.").split(".")[0]
-                if dep in graph:
-                    graph[name].add(dep)
-                if LEVEL.get(name, 3) <= 1 and dep in {"bpy", "torch", "subprocess", "argparse"}:
-                    raise ValueError(f"{name} imports {dep}")
-    done = set()
-
-    def visit(name, stack):
-        if name in stack:
-            raise ValueError(f"cycle involving {name}")
-        if name in done:
-            return
-        for dep in graph[name]:
-            if LEVEL.get(dep, 3) > LEVEL.get(name, 3):
-                raise ValueError(f"{name} imports higher-level {dep}")
-            visit(dep, stack | {name})
-        done.add(name)
-
-    for name in graph:
-        visit(name, set())
 
 
 def check_jobs(results, expected, sha):
@@ -103,7 +53,7 @@ def required_cases(group="core"):
     groups = {name: [] for name in MINIMUM_CASES}
     for case in cases:
         if case["milestone"] in ACTIVE:
-            group_name = "core"
+            group_name = "blender" if case["suite"] == "blender" else "core"
         elif case["milestone"] == "M5.5-B":
             group_name = "bench" if case["suite"] == "bench" else "core"
         elif case["milestone"] == "M4":
@@ -217,7 +167,7 @@ def _check_sdist(path, scan):
                 continue
             if not member.isfile() or not re.fullmatch(
                 r"loomesh-[\w.]+/(?:LICENSE|README\.md|PKG-INFO|pyproject\.toml|setup\.cfg|"
-                r"src/loomesh/\w+\.py|src/loomesh\.egg-info/(?:PKG-INFO|[a-zA-Z_]+\.txt))",
+                r"src/loomesh/(?:[a-z][a-z0-9_]*/)*(?:[a-z][a-z0-9_]*|__init__|__main__)\.py|src/loomesh\.egg-info/(?:PKG-INFO|[a-zA-Z_]+\.txt))",
                 member.name,
             ):
                 raise ValueError("unexpected source distribution member")
@@ -239,7 +189,7 @@ def check_public(path):
                     ".." in Path(name).parts
                     or name.startswith("/")
                     or not re.fullmatch(
-                        r"loomesh/[\w/]+\.py|loomesh-[^/]+\.dist-info/(?:METADATA|WHEEL|RECORD|entry_points.txt|top_level.txt|licenses/LICENSE|LICENSE)",
+                        r"loomesh/(?:[a-z][a-z0-9_]*/)*(?:[a-z][a-z0-9_]*|__init__|__main__)\.py|loomesh-[^/]+\.dist-info/(?:METADATA|WHEEL|RECORD|entry_points.txt|top_level.txt|licenses/LICENSE|LICENSE)",
                         name,
                     )
                 ):

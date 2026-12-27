@@ -1,0 +1,87 @@
+"""Analytic checks for both surface products, independent of a camera and Blender."""
+
+import json
+
+import numpy as np
+import pytest
+
+from loomesh.core.assets.mesh import build_surface_mesh, preview_regions
+from loomesh.core.assets.normals import NormalAccumulator, bake_tangent_normals
+from loomesh.core.assets.textures import dilate_outside_mask_rgb
+from loomesh.core.contracts import PipelineConfig
+from loomesh.core.surface.flattening import differentiate_cloth, flatten_vertices
+from loomesh.workflows.flatten_cloth import flatten_surface
+from loomesh.workflows.paths import ArtifactPaths
+from loomesh.workflows.surface_assets import bake_surface_assets
+
+
+def test_inclined_cloth_in_rotated_frame():
+    # World (x,y,z) = local (v,w,u). f = 0.2u - 0.3v, v falls with image row.
+    row, col = np.indices((9, 13))
+    field = differentiate_cloth(0.2 * col + 0.3 * row, 1.0)
+    frame = {
+        "basis": np.eye(3)[[2, 0, 1]],
+        "origin": np.zeros(3),
+        "mm_per_px": 1.0,
+        "u_min": 0,
+        "v_max": 0,
+    }
+    vertices = np.array(
+        [(-3, 2.4, 5, 0.3, 1, -0.2, 71)],
+        dtype=[(k, "f8") for k in ("x", "y", "z", "nx", "ny", "nz")] + [("tag", "u1")],
+    )
+    result, _ = flatten_vertices(vertices, frame, field)
+    np.testing.assert_allclose(result[0].tolist(), [-3, 0.5, 5, 0, 1, 0, 71], atol=1e-7)
+
+
+def test_flat_mesh_reversed_normals_and_enclosed_gap():
+    valid = np.ones((13, 17), bool)
+    frame = {"mm_per_px": 1.0, "u_min": 0, "v_max": 0}
+    mesh = build_surface_mesh(np.zeros(valid.shape), valid, frame, np.eye(3))
+    np.testing.assert_allclose(mesh.uvs[0], (0.5 / 17, 1 - 0.5 / 13))
+    assert len(mesh.faces) == 24 and np.all(mesh.grid_normals[..., 2] == 1)
+    measured = valid.copy()
+    measured[6, 8] = False
+    row, col = np.where(measured)
+    grid = NormalAccumulator(valid.shape)
+    grid.add(col, row, col * 0, row * 0, -np.ones_like(row))
+    normals = grid.resolve()
+    assert normals.mean_w < 0 and normals.valid[6, 8]
+    texture = bake_tangent_normals(mesh.grid_normals, normals, valid, valid)
+    assert texture.handedness == pytest.approx(1)
+    np.testing.assert_array_equal(texture.rgb[6, 8], [128, 128, 255])
+    assert preview_regions(valid * 0.15, np.eye(3), valid)[0] == (0, 0, 17, 13)
+    np.testing.assert_array_equal(dilate_outside_mask_rgb(texture.rgb, ~valid), texture.rgb)
+
+
+def test_plain_cloth_can_be_flattened_without_baking(tmp_path):
+    ap = ArtifactPaths(tmp_path)
+    ap.ensure_dirs()
+    values = np.zeros((24, 32), "f4")
+    valid = np.ones_like(values, bool)
+    np.savez(ap.ply_maps, height_map=values, normal_hf=values, inner_mask=valid, valid_mask=valid)
+    np.save(ap.dng_feat, values)
+    np.savez(ap.alignment_result, H_ply_to_dng=np.eye(3), chosen_mode="homog")
+    frame = {"grid_w": 32, "origin": np.zeros(3), "mm_per_px": 0.15, "u_min": 0, "v_max": 0}
+    config = PipelineConfig(lam2_sweep=(2.0,))
+    np.savez(ap.ply_frame, **frame, grid_h=23, basis=np.eye(3))
+    with pytest.raises(ValueError, match="shape"):
+        bake_surface_assets(ap)
+    np.savez(ap.ply_frame, **frame, grid_h=24, basis=np.eye(3) * 2)
+    with pytest.raises(ValueError, match="orthonormal"):
+        flatten_surface(ap, config)
+    np.savez(ap.ply_frame, **frame, grid_h=24, basis=np.eye(3))
+    with pytest.raises(RuntimeError, match="Failed to read"):
+        bake_surface_assets(ap)
+    with pytest.raises(ValueError, match="embroidery support"):
+        flatten_surface(ap, config)
+    header = "ply\nformat binary_little_endian 1.0\nelement vertex 1\n"
+    header += "".join(f"property float {key}\n" for key in ("x", "y", "z", "nx", "ny", "nz"))
+    ap.colored_ply.write_bytes((header + "end_header\n").encode() + bytes(24))
+    flatten_surface(ap, config, ply_only=True)
+    assert ap.flattened_colored_ply.read_bytes() == ap.colored_ply.read_bytes()
+    assert not ap.mesh_data_flat.exists()
+    with np.load(ap.flatten_surface) as archive:
+        diagnostics = json.loads(str(archive["diagnostics_json"]))
+    assert [r["lam2"] for r in diagnostics["sweep"]] == [1.0, 2.0]
+    assert diagnostics["sweep"][0]["emb35_mean_mm"] is None

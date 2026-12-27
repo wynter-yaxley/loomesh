@@ -35,3 +35,21 @@ def test_reimport_report():
     unpacked["materials"][0]["images"][0]["packed"] = False
     with pytest.raises(ValueError, match="textures"):
         verify_import(unpacked, expected)
+
+
+def test_cycles_device_selection():
+    from types import SimpleNamespace
+
+    from loomesh.applications.cycles import select_device
+
+    cuda = SimpleNamespace(type="CUDA", name="test")
+    cpu = SimpleNamespace(type="CPU")
+    prefs = SimpleNamespace(devices=[cpu, cuda], get_devices=lambda: None)
+    addons = {"cycles": SimpleNamespace(preferences=prefs)}
+    context = SimpleNamespace(
+        scene=SimpleNamespace(cycles=SimpleNamespace()), preferences=SimpleNamespace(addons=addons)
+    )
+    assert select_device(context) == "GPU/CUDA (test)"
+    assert cuda.use and not cpu.use
+    assert select_device(context, "OPTIX") == "CPU"
+    assert select_device(context, "CPU") == "CPU"

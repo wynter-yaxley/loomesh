@@ -7,6 +7,9 @@ import pytest
 import rawpy
 
 from loomesh import step1_decode_dng as dng
+from loomesh.core.imaging.dng import parse_gain_maps
+from loomesh.core.imaging.features import extract_embroidery_response
+from loomesh.core.imaging.radiometry import correct_flat_field
 from loomesh.radiometry import calibrate, color_record, supports_gainmap
 
 
@@ -117,3 +120,72 @@ def test_linear_color_and_scale(tmp_path, monkeypatch):
     assert record["gain_map_count"] == 1 and record["linear_dtype"] == "float32"
     assert preview.shape == (13, 17, 3) and record["calibration"] == "insufficient_neutral"
     np.testing.assert_allclose(np.load(linear)[5, 5], np.array([8000, 4000, 2000]) / 16384, atol=1e-6)
+
+
+def test_panel_response_excludes_seam_and_lint():
+    photo = np.full((400, 500, 3), 240, "u1")
+    photo[30:380, 30:490] = (240, 224, 192)
+    photo[200:300, 105:210] = (186, 12, 1)
+    photo[150:156, 150:156] = 0
+    response, info = extract_embroidery_response(photo)
+    assert info["feature_mode"] == "inner_panel_lab_delta_e"
+    assert info["color_bbox_xyxy"] == [105, 200, 209, 299]
+    assert response[250, 155] > 0.95
+    assert response[30, 155] == response[153, 153] == 0
+
+
+@pytest.mark.parametrize("side", [48, 80, 200, 290])
+def test_unembroidered_patch_is_not_an_inner_panel(side):
+    # Too small, no interior after eroding, empty interior, and no outer cloth.
+    photo = np.full((300, 300, 3), 240, "u1")
+    start = (300 - side) // 2
+    photo[start : start + side, start : start + side] = (240, 224, 192)
+    _, info = extract_embroidery_response(photo)
+    assert "feature_mode" not in info
+
+
+def test_neutral_fabric_rejects_margins_and_keeps_dark_lines():
+    photo = np.full((320, 400, 3), 230, "u1")
+    photo[:25, :25] = (20, 80, 200)
+    photo[60:70, 90:100] = (20, 80, 200)
+    with pytest.raises(RuntimeError, match="No chromatic"):
+        extract_embroidery_response(photo)
+    photo[90:170, 120:220] = (20, 80, 200)
+    photo[170:183, 120:185] = 25
+    response, info = extract_embroidery_response(photo)
+    assert info["color_components_kept"] == info["stem_components_kept"] == 1
+    assert response[10, 10] == 0 and response[175, 150] > 0.9
+
+
+def test_flat_field_preserves_neutrality():
+    # A known quadratic luminance fall-off on neutral cloth.
+    y, x = np.ogrid[-1:1:1024j, -1:1:1280j]
+    intensity = (0.7 - 0.14 * (x * x + y * y)).astype("f4")
+    rgb = np.repeat(intensity[:, :, None], 3, axis=2)
+    corrected, applied, ratio = correct_flat_field(rgb)
+    assert applied and ratio < 0.85
+    assert corrected.std() < intensity.std() * 0.1
+    np.testing.assert_array_equal(corrected[:, :, 0], corrected[:, :, 2])
+
+
+def test_gainmap_opcode_and_tiff_types(tmp_path):
+    assert parse_gain_maps(None) == []
+    assert parse_gain_maps(struct.pack(">5I", 1, 8, 1, 0, 0)) == []
+    with pytest.raises(ValueError, match="invalid GainMap"):
+        parse_gain_maps(_tags()[51009][:-4] + bytes(4))
+    path = tmp_path / "tags.dng"
+    path.write_bytes(b"no image")
+    with pytest.raises(ValueError, match="invalid TIFF header"):
+        dng._read_dng_tags(path)
+    path.write_bytes(
+        b"II"
+        + struct.pack("<HIH", 42, 8, 4)
+        + struct.pack("<HHI4s", 271, 2, 4, b"ABC")
+        + struct.pack("<HHII", 282, 5, 1, 58)
+        + struct.pack("<HHII", 51009, 7, 4, 0)
+        + struct.pack("<HHII", 1, 55, 1, 0)
+        + struct.pack("<II", 3, 2)
+    )
+    tags = dng._read_dng_tags(path)
+    assert tags[271] == "ABC" and tags[282] == [1.5] and tags[51009] == bytes(4)
+    assert 1 not in tags

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -299,3 +300,56 @@ def test_export_options_and_failure(inputs, fake):
     with pytest.raises(RuntimeError, match="incomplete Python GLB"):
         run(flat)
     assert not (flat.paths.root / ".loomesh/current.json").exists()
+
+
+def test_source_invalidation(inputs, fake, monkeypatch, tmp_path):
+    from loomesh.workflows import runner
+
+    package = tmp_path / "loomesh"
+    shutil.copytree(runner.PACKAGE_DIR, package, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(runner, "PACKAGE_DIR", package)
+    # Exercise both package-relative and absolute imports without editing product code.
+    scan = package / "core/scan.py"
+    helper = package / "core/fixture.py"
+    helper.write_text("LIMIT = 1")
+    with scan.open("a", encoding="utf8") as source:
+        source.write("\nfrom .fixture import LIMIT\n")
+    task = plan(**inputs)
+    run(task)
+    fake.clear()
+    (package / "unused.py").write_text("VALUE = 1")
+    run(task)
+    assert not fake
+    helper.write_text("LIMIT = 2")
+    run(task)
+    assert fake == ["2", "3a", "3b"]
+
+
+def test_cli_verified_summary(inputs, fake, capsys, monkeypatch):
+    from loomesh.applications.cli import main
+    from loomesh.workflows.paths import resolve_blender
+
+    monkeypatch.setenv("LOOMESH_ARTIFACT_DIR", str(inputs["artifact_dir"]))
+    monkeypatch.delenv("BLENDER_BIN", raising=False)
+    assert resolve_blender()
+    main(["--flatten-ply"])
+    main(["--flatten-ply", "--skip-step3"])
+    assert fake == ["1", "2", "3a", "3b", "6a"]
+    assert capsys.readouterr().out.count("(cached)") == 5
+    with pytest.raises(SystemExit) as exc:
+        main(["--ply", "absent.ply"])
+    assert exc.value.code == 2
+
+
+def test_plan_constraints(inputs):
+    with pytest.raises(ValueError, match="unknown targets"):
+        plan(**inputs, targets=["unknown"])
+    with pytest.raises(ValueError, match="skip"):
+        plan(**inputs, skip=["unknown"])
+    for options in [{"engine": "test"}, {"samples": 0}, {"decimate_ratio": 2}]:
+        with pytest.raises(ValueError):
+            PipelineConfig(**options)
+    for target, flag in [("assets", "--regular"), ("flatten", "--flat")]:
+        task = plan(**inputs, targets=[target], config=PipelineConfig(denoise_cloth=True))
+        display = next(s for s in task.stages if s.name == "display")
+        assert flag in display.flags and len(display.outputs) == 1

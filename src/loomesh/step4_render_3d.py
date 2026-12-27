@@ -12,9 +12,17 @@ import contextlib
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from loomesh.applications.cycles import select_device
+from loomesh.core.assets.views import chroma_selection, detail_centers, relief_points
+from loomesh.workflows.paths import ArtifactPaths
 
 # Compact 5x7 uppercase/symbol bitmap font (no PIL dependency inside Blender)
 FONT_5X7: dict[str, list[str]] = {
@@ -66,13 +74,6 @@ FONT_5X7: dict[str, list[str]] = {
 }
 
 
-try:
-    from .paths import ArtifactPaths
-except ImportError:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from paths import ArtifactPaths
-
-
 def parse_args() -> argparse.Namespace:
     argv = sys.argv
     argv = argv[argv.index("--") + 1 :] if "--" in argv else []
@@ -120,11 +121,9 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
     scene.render.use_persistent_data = True
 
     # Neutral accurate sRGB display (avoid AgX desaturation/roll-off on white cloth & silk threads)
-    try:
+    with contextlib.suppress(TypeError):
         scene.view_settings.view_transform = "Standard"
         scene.view_settings.look = "None"
-    except TypeError:
-        pass
     scene.view_settings.exposure = 0.0
     scene.view_settings.gamma = 1.0
 
@@ -149,25 +148,7 @@ def configure_render(engine: str, samples: int, width: int, height: int, device_
         with contextlib.suppress(Exception):
             scene.cycles.denoiser = "OPENIMAGEDENOISE"
 
-        active_device = "CPU"
-        if device_pref != "CPU":
-            prefs = bpy.context.preferences.addons["cycles"].preferences
-            candidates = [device_pref] if device_pref in ("OPTIX", "CUDA") else ["OPTIX", "CUDA"]
-            for ct in candidates:
-                try:
-                    prefs.compute_device_type = ct
-                    prefs.get_devices()
-                    matched = [d for d in prefs.devices if d.type == ct]
-                    if matched:
-                        for d in prefs.devices:
-                            d.use = d.type == ct
-                        scene.cycles.device = "GPU"
-                        active_device = f"GPU/{ct} ({matched[0].name})"
-                        break
-                except Exception:
-                    continue
-        if active_device == "CPU":
-            scene.cycles.device = "CPU"
+        active_device = select_device(bpy.context, device_pref)
     else:
         if hasattr(scene.eevee, "taa_render_samples"):
             scene.eevee.taa_render_samples = samples
@@ -211,26 +192,14 @@ def import_colored_ply(ply_path: Path, color_space: str, decimate_ratio: float) 
 
 
 def align_to_frame(obj: bpy.types.Object, frame_path: Path) -> dict[str, float]:
-    frame = np.load(str(frame_path))
-    origin = frame["origin"].astype(np.float64)
-    basis = frame["basis"].astype(np.float64)  # rows = [PC1, PC2, PC3], det=+1
-    t = -(basis @ origin)
-    mat = Matrix(
-        (
-            (basis[0, 0], basis[0, 1], basis[0, 2], t[0]),
-            (basis[1, 0], basis[1, 1], basis[1, 2], t[1]),
-            (basis[2, 0], basis[2, 1], basis[2, 2], t[2]),
-            (0.0, 0.0, 0.0, 1.0),
-        )
-    )
-    obj.matrix_world = mat
-    return {
-        "u_min": float(frame["u_min"]),
-        "u_max": float(frame["u_max"]),
-        "v_min": float(frame["v_min"]),
-        "v_max": float(frame["v_max"]),
-        "mm_per_px": float(frame["mm_per_px"]),
-    }
+    with np.load(frame_path) as frame:
+        origin = frame["origin"].astype(np.float64)
+        basis = frame["basis"].astype(np.float64)
+        transform = np.eye(4)
+        transform[:3, :3] = basis
+        transform[:3, 3] = -(basis @ origin)
+        obj.matrix_world = Matrix(transform.tolist())
+        return {key: float(frame[key]) for key in ("u_min", "u_max", "v_min", "v_max", "mm_per_px")}
 
 
 def setup_material(obj: bpy.types.Object) -> str | None:
@@ -276,29 +245,30 @@ def setup_material(obj: bpy.types.Object) -> str | None:
     return attr_name
 
 
-def smooth_2d_box(arr: np.ndarray, radius: int = 1) -> np.ndarray:
-    """Pure-numpy box smoothing for 2D density histogram."""
-    if radius <= 0:
-        return arr
-    padded = np.pad(arr, radius, mode="constant", constant_values=0.0)
-    out = np.zeros_like(arr, dtype=np.float64)
-    k = 2 * radius + 1
-    for dy in range(k):
-        for dx in range(k):
-            out += padded[dy : dy + arr.shape[0], dx : dx + arr.shape[1]]
-    return out / (k * k)
-
-
-def refine_centroid(
-    col_pts: np.ndarray, cx: float, cy: float, radius: float, z_fallback: float
-) -> Vector:
-    near = np.hypot(col_pts[:, 0] - cx, col_pts[:, 1] - cy) <= radius
-    if int(near.sum()) >= 5:
-        sub = col_pts[near]
-        return Vector(
-            (float(np.mean(sub[:, 0])), float(np.mean(sub[:, 1])), float(np.median(sub[:, 2])))
-        )
-    return Vector((float(cx), float(cy), z_fallback))
+def _colored_samples(mesh, attr_name, coordinates, matrix):
+    if attr_name is None:
+        return None, "cloth_default"
+    attr = mesh.color_attributes[attr_name]
+    size = len(attr.data)
+    stride = max(1, size // 200_000)
+    if attr.domain == "POINT" and size == len(coordinates):
+        local = coordinates[::stride]
+        source = "vertex"
+    elif attr.domain == "CORNER" and len(mesh.loops) > 0:
+        indices = np.empty(len(mesh.loops), dtype=np.int32)
+        mesh.loops.foreach_get("vertex_index", indices)
+        local = coordinates[indices[::stride]]
+        source = "corner"
+    else:
+        return None, "cloth_default"
+    colors = np.empty(size * 4, dtype=np.float32)
+    attr.data.foreach_get("color", colors)
+    mask, threshold = chroma_selection(colors.reshape(-1, 4)[::stride, :3])
+    count = int(mask.sum())
+    if count < 50:
+        return None, "cloth_default"
+    selected = local[mask] @ matrix[:3, :3].T + matrix[:3, 3]
+    return selected, f"{source}_chroma(thr={threshold:.3f}, n={count})"
 
 
 def find_view_targets(
@@ -308,8 +278,6 @@ def find_view_targets(
     maps_path: Path | None,
 ) -> dict[str, tuple[Vector, float]]:
     """Return XY-aligned targets for overview, flower center, and secondary stem/leaf cluster."""
-    u_min = bounds["u_min"]
-    v_min = bounds["v_min"]
     mesh = obj.data
     n_verts = len(mesh.vertices)
     stride = max(1, n_verts // 200_000)
@@ -328,96 +296,20 @@ def find_view_targets(
     v_span = max(float(pv_hi - pv_lo), 10.0)
     cloth_center = Vector((0.5 * float(pu_lo + pu_hi), 0.5 * float(pv_lo + pv_hi), z_med))
 
-    flower_pt = cloth_center.copy()
-    sec_pt = Vector((cloth_center.x + 0.12 * u_span, cloth_center.y + 0.22 * v_span, z_med))
-    used_source = "cloth_default"
-
-    col_pts = None
-    if attr_name is not None:
-        attr = mesh.color_attributes[attr_name]
-        if attr.domain == "POINT" and len(attr.data) == n_verts:
-            cbuf = np.empty(n_verts * 4, dtype=np.float32)
-            attr.data.foreach_get("color", cbuf)
-            rgb = cbuf.reshape(n_verts, 4)[::stride, :3]
-            chroma = np.max(rgb, axis=1) - np.min(rgb, axis=1)
-            thr = max(0.06, float(np.percentile(chroma, 95)))
-            mask = chroma >= thr
-            if int(mask.sum()) >= 50:
-                col_pts = pts[mask]
-                used_source = f"vertex_chroma(thr={thr:.3f}, n={int(mask.sum())})"
-        elif attr.domain == "CORNER" and len(mesh.loops) > 0:
-            n_loops = len(mesh.loops)
-            l_stride = max(1, n_loops // 200_000)
-            vidx_buf = np.empty(n_loops, dtype=np.int32)
-            mesh.loops.foreach_get("vertex_index", vidx_buf)
-            vidx_s = vidx_buf[::l_stride]
-            cbuf = np.empty(n_loops * 4, dtype=np.float32)
-            attr.data.foreach_get("color", cbuf)
-            rgb = cbuf.reshape(n_loops, 4)[::l_stride, :3]
-            chroma = np.max(rgb, axis=1) - np.min(rgb, axis=1)
-            thr = max(0.06, float(np.percentile(chroma, 95)))
-            mask = chroma >= thr
-            if int(mask.sum()) >= 50:
-                sel_co = co_buf.reshape(n_verts, 3)[vidx_s[mask]]
-                col_pts = sel_co @ mat_np[:3, :3].T + mat_np[:3, 3]
-                used_source = f"corner_chroma(thr={thr:.3f}, n={int(mask.sum())})"
-
+    col_pts, used_source = _colored_samples(mesh, attr_name, co_buf.reshape(-1, 3), mat_np)
     if col_pts is None and maps_path is not None and maps_path.exists():
-        m = np.load(str(maps_path))
-        feat = m["ply_feat"]
-        inner = m["inner_mask"]
-        thr = float(np.nanpercentile(feat[inner], 97))
-        ys, xs = np.where(inner & (feat >= thr))
-        if len(ys) >= 50:
-            us = u_min + xs * bounds["mm_per_px"]
-            vs = v_min + ys * bounds["mm_per_px"]
-            col_pts = np.stack([us, vs, np.full_like(us, z_med)], axis=1)
-            used_source = f"ply_maps(thr={thr:.3f}, n={len(ys)})"
+        with np.load(maps_path) as maps:
+            candidates, threshold = relief_points(maps["ply_feat"], maps["inner_mask"], bounds, z_med)
+        if len(candidates) >= 50:
+            col_pts = candidates
+            used_source = f"ply_maps(thr={threshold:.3f}, n={len(col_pts)})"
 
-    if col_pts is not None:
-        cu_lo, cu_hi = float(col_pts[:, 0].min()), float(col_pts[:, 0].max())
-        cv_lo, cv_hi = float(col_pts[:, 1].min()), float(col_pts[:, 1].max())
-        bins = 24
-        hist, xe, ye = np.histogram2d(
-            col_pts[:, 0],
-            col_pts[:, 1],
-            bins=bins,
-            range=[[cu_lo, cu_hi + 1e-3], [cv_lo, cv_hi + 1e-3]],
-        )
-        hist_s = smooth_2d_box(hist, radius=2)
-        bi, bj = np.unravel_index(int(np.argmax(hist_s)), hist_s.shape)
-        fx_raw = 0.5 * (xe[bi] + xe[bi + 1])
-        fy_raw = 0.5 * (ye[bj] + ye[bj + 1])
-        refine_r = max(0.11 * max(u_span, v_span), 14.0)
-        flower_pt = refine_centroid(col_pts, fx_raw, fy_raw, refine_r, z_med)
-
-        # Secondary target: well-separated cluster favoring upper stem+bud or right leaf
-        min_sep = max(0.20 * max(u_span, v_span), 30.0)
-        centers = np.stack(
-            [
-                0.5 * (xe[:-1] + xe[1:])[:, None].repeat(bins, axis=1),
-                0.5 * (ye[:-1] + ye[1:])[None, :].repeat(bins, axis=0),
-            ],
-            axis=-1,
-        )
-        dists = np.hypot(centers[:, :, 0] - flower_pt.x, centers[:, :, 1] - flower_pt.y)
-        nz = hist[hist > 0]
-        cand_mask = (hist >= max(2.0, float(np.percentile(nz, 40)))) & (dists >= min_sep)
-        if np.any(cand_mask):
-            ny = (centers[:, :, 1] - cv_lo) / max(cv_hi - cv_lo, 1.0)
-            nx = (centers[:, :, 0] - cu_lo) / max(cu_hi - cu_lo, 1.0)
-            score = np.where(cand_mask, hist_s * (0.5 + 0.7 * ny + 0.3 * nx), -1.0)
-            si, sj = np.unravel_index(int(np.argmax(score)), score.shape)
-            sx_raw = float(centers[si, sj, 0])
-            sy_raw = float(centers[si, sj, 1])
-            sec_pt = refine_centroid(
-                col_pts, sx_raw, sy_raw, max(0.08 * max(u_span, v_span), 10.0), z_med
-            )
-        else:
-            top_idx = int(np.argmax(col_pts[:, 1]))
-            sec_pt = Vector(
-                (float(col_pts[top_idx, 0]), float(col_pts[top_idx, 1]), float(col_pts[top_idx, 2]))
-            )
+    if col_pts is None:
+        flower_pt = cloth_center.copy()
+        sec_pt = Vector((cloth_center.x + 0.12 * u_span, cloth_center.y + 0.22 * v_span, z_med))
+    else:
+        primary, secondary = detail_centers(col_pts, max(u_span, v_span), z_med)
+        flower_pt, sec_pt = Vector(primary), Vector(secondary)
 
     print(
         f"[targets] source={used_source} | cloth_span=({u_span:.1f}x{v_span:.1f}mm) "
@@ -553,19 +445,18 @@ def draw_label(img_rgb: np.ndarray, text: str) -> np.ndarray:
     box_w = min(w - 16, pad_x * 2 + len(text_u) * char_w)
     box_h = 7 * scale + pad_y * 2
     x0, y0 = 10, 10
-    img_rgb[y0 : y0 + box_h, x0 : x0 + box_w] = (
-        img_rgb[y0 : y0 + box_h, x0 : x0 + box_w].astype(np.float32) * 0.32
-    ).astype(np.uint8)
+    bar = img_rgb[y0 : y0 + box_h, x0 : x0 + box_w]
+    bar[:] = (bar.astype(np.float32) * 0.32).astype(np.uint8)
 
     cx, cy = x0 + pad_x, y0 + pad_y
     for ch in text_u:
         glyph = FONT_5X7.get(ch, FONT_5X7[" "])
         for ry, row in enumerate(glyph):
+            py = cy + ry * scale
             for rx, bit in enumerate(row):
-                if bit == "1":
-                    py, px = cy + ry * scale, cx + rx * scale
-                    if py + scale <= h and px + scale <= w:
-                        img_rgb[py : py + scale, px : px + scale] = (255, 240, 195)
+                px = cx + rx * scale
+                if bit == "1" and py + scale <= h and px + scale <= w:
+                    img_rgb[py : py + scale, px : px + scale] = (255, 240, 195)
         cx += char_w
     return img_rgb
 
@@ -593,6 +484,45 @@ def stitch_2x2(panel_paths: list[tuple[Path, str]], out_path: Path, pw: int, ph:
     bpy.data.images.remove(out_img)
 
 
+def _camera_shots(targets, aspect):
+    cloth_c, cloth_span = targets["cloth"]
+    dims, _ = targets["cloth_dims"]
+    u_span, v_span = dims.x, dims.y
+    flower_c, flower_w = targets["flower"]
+    sec_c, sec_w = targets["secondary"]
+
+    ortho_scale = max(u_span, v_span * aspect) * 1.12
+    cam1 = make_camera(
+        "Cam1_TopOrtho", cloth_c + Vector((0.0, 0.0, cloth_span * 1.8)), cloth_c, ortho_scale=ortho_scale
+    )
+
+    d2 = cloth_span * 1.38
+    cam2 = make_camera(
+        "Cam2_Oblique45", cloth_c + Vector((0.18 * d2, -0.70 * d2, 0.70 * d2)), cloth_c, lens=45.0
+    )
+
+    d3 = flower_w * 1.90
+    cam3 = make_camera(
+        "Cam3_FlowerClose", flower_c + Vector((-0.26 * d3, -0.66 * d3, 0.64 * d3)), flower_c, lens=55.0
+    )
+
+    d4 = sec_w * 1.90
+    cam4 = make_camera(
+        "Cam4_DetailClose", sec_c + Vector((0.28 * d4, -0.62 * d4, 0.66 * d4)), sec_c, lens=55.0
+    )
+
+    # Raking light presets: azimuth, elevation, sun energy and fill factor.
+    folds = partial(set_lighting_raking, cloth_c, cloth_span, 18.0, 20.0, 3.2, 5.5)
+    center = partial(set_lighting_raking, flower_c, flower_w, 12.0, 16.0, 4.2, 6.5)
+    detail = partial(set_lighting_raking, sec_c, sec_w, 155.0, 17.0, 4.2, 6.5)
+    return [
+        ("1. TOP ORTHO (SOFT)", cam1, partial(set_lighting_soft, cloth_c, cloth_span)),
+        ("2. 45 DEG OBLIQUE (FOLDS)", cam2, folds),
+        ("3. FLOWER CENTER (RAKE LIGHT)", cam3, center),
+        ("4. STEM/LEAF DETAIL (RAKE)", cam4, detail),
+    ]
+
+
 def main() -> None:
     global bpy, Matrix, Vector
     import bpy
@@ -618,57 +548,7 @@ def main() -> None:
     attr_name = setup_material(obj)
     targets = find_view_targets(obj, attr_name, bounds, maps_path)
 
-    cloth_c, cloth_span = targets["cloth"]
-    dims, _ = targets["cloth_dims"]
-    u_span, v_span = dims.x, dims.y
-    flower_c, flower_w = targets["flower"]
-    sec_c, sec_w = targets["secondary"]
-
-    aspect = pw / ph
-    ortho_scale = max(u_span, v_span * aspect) * 1.12
-    cam1 = make_camera(
-        "Cam1_TopOrtho", cloth_c + Vector((0.0, 0.0, cloth_span * 1.8)), cloth_c, ortho_scale=ortho_scale
-    )
-
-    d2 = cloth_span * 1.38
-    cam2 = make_camera(
-        "Cam2_Oblique45", cloth_c + Vector((0.18 * d2, -0.70 * d2, 0.70 * d2)), cloth_c, lens=45.0
-    )
-
-    d3 = flower_w * 1.90
-    cam3 = make_camera(
-        "Cam3_FlowerClose", flower_c + Vector((-0.26 * d3, -0.66 * d3, 0.64 * d3)), flower_c, lens=55.0
-    )
-
-    d4 = sec_w * 1.90
-    cam4 = make_camera(
-        "Cam4_DetailClose", sec_c + Vector((0.28 * d4, -0.62 * d4, 0.66 * d4)), sec_c, lens=55.0
-    )
-
-    shots = [
-        ("1. TOP ORTHO (SOFT)", cam1, lambda: set_lighting_soft(cloth_c, cloth_span)),
-        (
-            "2. 45 DEG OBLIQUE (FOLDS)",
-            cam2,
-            lambda: set_lighting_raking(
-                cloth_c, cloth_span, sun_az_deg=18.0, sun_el_deg=20.0, sun_energy=3.2, fill_factor=5.5
-            ),
-        ),
-        (
-            "3. FLOWER CENTER (RAKE LIGHT)",
-            cam3,
-            lambda: set_lighting_raking(
-                flower_c, flower_w, sun_az_deg=12.0, sun_el_deg=16.0, sun_energy=4.2, fill_factor=6.5
-            ),
-        ),
-        (
-            "4. STEM/LEAF DETAIL (RAKE)",
-            cam4,
-            lambda: set_lighting_raking(
-                sec_c, sec_w, sun_az_deg=155.0, sun_el_deg=17.0, sun_energy=4.2, fill_factor=6.5
-            ),
-        ),
-    ]
+    shots = _camera_shots(targets, pw / ph)
 
     scene = bpy.context.scene
     panel_paths: list[tuple[Path, str]] = []

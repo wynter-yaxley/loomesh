@@ -31,3 +31,13 @@ def test_uv_pixel_centers(w, h):
 def test_normal_inverse_transpose():
     corrected = flatten_normals(np.array([-0.4, 0]), np.array([0.6, 0]), np.array([2.0, 0]), 0.2, -0.3)
     np.testing.assert_allclose(corrected, [[0, 0], [0, 0], [1, 0]], atol=1e-12)
+
+
+def test_frame_rejects_too_few_points_and_repairs_reflections():
+    from loomesh.core.geometry import compute_upright_rotation_2d
+
+    with pytest.raises(ValueError):
+        pca_frame(np.zeros((2, 3)), np.ones((2, 3)))
+    rotation, _ = compute_upright_rotation_2d(np.diag([-2.0, 1.0, 1.0]), 0.0, 0.0)
+    np.testing.assert_allclose(rotation.T @ rotation, np.eye(2))
+    assert np.linalg.det(rotation) == pytest.approx(1)

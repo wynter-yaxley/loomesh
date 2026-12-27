@@ -10,9 +10,9 @@ import numpy as np
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from loomesh.options import add_display_options, add_texture_limit
-from loomesh.paths import ArtifactPaths
-from loomesh.portable import write_glb
+from loomesh.applications.options import add_display_options, add_texture_limit
+from loomesh.core.assets.gltf import write_glb
+from loomesh.workflows.paths import ArtifactPaths
 
 
 def main() -> None:

@@ -4,13 +4,12 @@ import zipfile
 
 import pytest
 
-from tools.quality import ROOT, check_jobs, check_layers, check_public
-
-SOURCE = ROOT / "src" / "loomesh"
+from tools.architecture import check_filenames, check_layers, sources, tracked_paths
+from tools.quality import check_jobs, check_public
 
 
 def test_import_is_quiet(tmp_path):
-    modules = [p.stem for p in SOURCE.glob("*.py")]
+    modules = sorted(sources())
     code = f"""
 import importlib, sys
 sys.argv = ['fake', '--unrelated-option']
@@ -23,14 +22,21 @@ assert not ({{'bpy','torch'}} & sys.modules.keys())
 
 
 def test_layers_are_acyclic():
-    check_layers({p.stem: p.read_text(encoding="utf-8-sig") for p in SOURCE.glob("*.py")})
-    for sources in [
+    check_layers(sources())
+    for example in [
         {"geometry": "from . import cli", "cli": ""},
         {"a": "from .b import x", "b": "import loomesh.a"},
         {"warp": "import bpy"},
+        {"core.geometry": "from .scan import project", "core.scan": ""},
+        {"step_display": "from .step_portable import main", "step_portable": ""},
+        {"core.math": "from ..workflows import run", "workflows.run": ""},
+        {"core.one.a": "from .b import go", "core.one.b": "import loomesh.core.one.a"},
+        {"workflows.tasks": "from loomesh.applications.cli import parser", "applications.cli": ""},
+        {"core.io": "from subprocess import run"},
+        {"core.inner": "from loomesh import io_ply", "io_ply": ""},
     ]:
         with pytest.raises(ValueError):
-            check_layers(sources)
+            check_layers(example)
 
 
 def test_required_jobs_cannot_skip():
@@ -69,3 +75,22 @@ def test_private_sdist_rejected(tmp_path):
             stream.addfile(entry, BytesIO(data))
         with pytest.raises(ValueError):
             check_public(archive)
+
+
+def test_repository_filenames():
+    check_filenames(tracked_paths())
+    check_filenames(["src/loomesh/core/__init__.py", "tests/unit/test_new.py", "docs/test-plan.md"])
+    for path in (
+        "src/loomesh/step7_bake.py",
+        "src/loomesh/core/align_final.py",
+        "src/loomesh/core/utils.py",
+        "src/loomesh/alignment.py",
+        "src/loomesh/feature/scan.py",
+        "tests/unit/new_test.py",
+        "src/loomesh/core/BadName.py",
+        "src/loomesh/NewPkg/helpers.py",
+        "tools/Try.PY",
+        "docs/tmp_file.md",
+    ):
+        with pytest.raises(ValueError, match="invalid repository names"):
+            check_filenames([path])

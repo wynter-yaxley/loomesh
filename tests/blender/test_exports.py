@@ -7,6 +7,7 @@ import subprocess
 from copy import deepcopy
 from pathlib import Path
 
+import coverage
 import cv2
 import numpy as np
 import pytest
@@ -14,7 +15,44 @@ import pytest
 from loomesh import pipeline
 from loomesh.portable import write_glb
 from tools.asset_fixture import make_assets
+from tools.coverage_gate import BLENDER_EXPORT, checked_hits
 from tools.gltf import read_glb, validate_format, verify_mesh
+
+
+def _instrument(cmd, folder):
+    # Blender embeds its own Python version. Use coverage's portable Python tracer.
+    library = str(Path(coverage.__file__).resolve().parents[1])
+    script = str(Path(__file__).resolve().parents[2] / BLENDER_EXPORT)
+    filename = str(folder / "export.cov")
+    start = (
+        f"import sys; sys.path.append({library!r}); import coverage; sys.path.pop(); "
+        f"sys._loomesh_cov=coverage.Coverage(config_file=False,timid=True,branch=True,"
+        f"include=[{script!r}],data_file={filename!r},data_suffix=True); sys._loomesh_cov.start()"
+    )
+    stop = "import sys; sys._loomesh_cov.stop(); sys._loomesh_cov.save()"
+    i, j = cmd.index("--python"), cmd.index("--")
+    return [
+        cmd[0],
+        "--factory-startup",
+        *cmd[1:i],
+        "--python-expr",
+        start,
+        *cmd[i:j],
+        "--python-expr",
+        stop,
+        *cmd[j:],
+    ]
+
+
+def _check_export_coverage(folder):
+    cov = coverage.Coverage(config_file=False, branch=True, data_file=str(folder / "export.cov"))
+    cov.combine(strict=True)
+    report = folder / "export.json"
+    cov.json_report(outfile=str(report))
+    (data,) = json.loads(report.read_bytes())["files"].values()
+    lines = set(data["executed_lines"] + data["missing_lines"])
+    print("Blender coverage", data["summary"], data["missing_branches"])
+    checked_hits({BLENDER_EXPORT: data}, {BLENDER_EXPORT: lines}, {BLENDER_EXPORT})
 
 
 @pytest.fixture(scope="module")
@@ -24,11 +62,12 @@ def assets(tmp_path_factory):
     for stage in task.stages:
         if stage.name in {"5b", "6b"}:
             cmd = pipeline.command(task, stage, ap)
-            pipeline.execute(stage, [*cmd[:1], "--factory-startup", *cmd[1:]], ap)
+            pipeline.execute(stage, _instrument(cmd, ap.root), ap)
             report = json.loads((ap.root / stage.outputs[2]).read_bytes())
             assert report["verify_info"]["faces"] > 0
             sheet = cv2.imread(str(ap.root / stage.outputs[3]))
             assert sheet is not None and sheet.std() > 10
+    _check_export_coverage(ap.root)
     return ap
 
 

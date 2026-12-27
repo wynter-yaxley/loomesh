@@ -145,3 +145,24 @@ def test_path_alias_rejected(tmp_path):
             write_colors(src, name, color)
     with atomic_output(src, tmp_path / "out"), pytest.raises(RuntimeError):
         write_colors(src, tmp_path / "out", color)
+
+
+def test_header_requires_signature_and_end(tmp_path):
+    path = tmp_path / "invalid.ply"
+    for data, reason in [(b"bad\n", "signature"), (b"ply\n", "unterminated")]:
+        path.write_bytes(data)
+        with pytest.raises(ValueError, match=reason):
+            inspect_ply(path)
+
+
+def test_invalid_face_sizes_and_color_count(tmp_path):
+    src, out = tmp_path / "scan.ply", tmp_path / "out.ply"
+    head, vertices, faces = fixture(src)
+    for size, reason in [(2, "face size"), (255, "truncated face")]:
+        src.write_bytes(head + b"".join(vertices) + bytes([size]) + faces[1:])
+        with pytest.raises(ValueError, match=reason):
+            inspect_ply(src)
+    fixture(src)
+    with pytest.raises(ValueError, match="triplet"):
+        write_colors(src, out, lambda block: color(block)[:-1])
+    assert not out.exists()

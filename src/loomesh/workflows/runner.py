@@ -1,0 +1,221 @@
+"""Execute a plan in isolation and publish after verification."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from loomesh.core.io_ply import check_distinct, exclusive
+from loomesh.workflows.fusion import Plan, Stage
+from loomesh.workflows.manifest import (
+    SCHEMA,
+    checked_outputs,
+    digest,
+    key_for,
+    publish,
+    read_current,
+    reusable,
+)
+from loomesh.workflows.paths import PACKAGE_DIR, ArtifactPaths
+from loomesh.workflows.sources import source_digests
+
+Executor = Callable[[Stage, list[str], ArtifactPaths], None]
+
+
+def command(task: Plan, stage: Stage, work: ArtifactPaths) -> list[str]:
+    script = str(PACKAGE_DIR / stage.script)
+    cmd = (
+        [task.blender, "--background", "--python-exit-code", "1", "--python", script, "--"]
+        if stage.blender
+        else [task.python, script]
+    )
+    cmd.extend(["--artifact-dir", str(work.root)])
+    if stage.operation.source == "dng":
+        cmd.extend(["--dng", str(work.raw_dng)])
+    if stage.operation.ply:
+        cmd.extend(["--ply", str(getattr(work, stage.operation.ply))])
+    return [*cmd, *stage.flags]
+
+
+def preview(task: Plan) -> None:
+    print("=== PATH CHECK (DRY RUN) ===")
+    for name in (
+        "root",
+        "raw_dng",
+        "raw_ply",
+        "colored_ply",
+        "flattened_colored_ply",
+        "glb",
+        "flattened_glb",
+        "web_glb",
+        "web_flat_glb",
+    ):
+        path = getattr(task.paths, name)
+        print(f"{name}: {path} (exists={path.exists()})")
+    print(f"blender: {task.blender} (available={bool(shutil.which(task.blender))})")
+    for stage in task.stages:
+        label = "REQUIRE CACHE:" if stage.name in task.skip else "CMD:"
+        print(label, subprocess.list2cmdline(command(task, stage, task.paths)))
+
+
+def execute(stage: Stage, cmd: list[str], work: ArtifactPaths) -> None:
+    print(f"[{stage.name}] {subprocess.list2cmdline(cmd)}", flush=True)
+    result = subprocess.run(cmd)
+    if result.returncode:
+        raise RuntimeError(f"stage {stage.name} failed with exit code {result.returncode}")
+
+
+def _validate_report(stage, folder):
+    if stage.name in {"5c", "6c"}:
+        glb, report = stage.outputs
+        data = json.loads((folder / report).read_bytes())
+        if (
+            data.get("glb_bytes") != (folder / glb).stat().st_size
+            or data.get("sha256") != digest(folder / glb)
+            or not data.get("faces")
+        ):
+            raise RuntimeError(f"{stage.name}: incomplete Python GLB verification")
+        return
+    if stage.name not in {"5b", "6b"}:
+        return
+    glb, blend, report, _ = stage.outputs
+    data = json.loads((folder / report).read_bytes())
+    if (
+        data.get("glb_bytes") != (folder / glb).stat().st_size
+        or data.get("blend_bytes") != (folder / blend).stat().st_size
+        or not data.get("verify_info", {}).get("faces")
+    ):
+        raise RuntimeError(f"{stage.name}: incomplete Blender verification")
+
+
+def _backend(stage, task):
+    from importlib.metadata import PackageNotFoundError, version
+
+    if stage.blender:
+        exe = shutil.which(task.blender)
+        if not exe:
+            raise FileNotFoundError(f"Blender executable not found: {task.blender}")
+        stat = Path(exe).stat()
+        return {"blender": key_for([exe, stat.st_size, stat.st_mtime_ns])}
+
+    def installed(library: str) -> str:
+        try:
+            return version(library)
+        except PackageNotFoundError:
+            return "unknown"
+
+    packages = {
+        lib: installed(lib) for lib in ("numpy", "scipy", "opencv-python", "rawpy", "matplotlib")
+    }
+    return {"python": key_for([task.python, sys.version]), **packages}
+
+
+def run_plan(task: Plan, executor: Executor) -> dict[str, Any]:
+    """Validate the selected inputs, then run under the artifact writer lock."""
+    ap = task.paths
+    raw = task.inputs
+    state = ap.root / ".loomesh"
+    for p in raw.values():
+        if not p.is_file():
+            raise FileNotFoundError(p)
+        check_distinct(p, state / "current.json")
+        for stage in task.stages:
+            for output in stage.outputs:
+                target = ap.root / output
+                if not target.resolve().is_relative_to(ap.root):
+                    raise ValueError(f"outside artifact: {output}")
+                check_distinct(p, target)
+    state.mkdir(parents=True, exist_ok=True)
+    with exclusive(state / "writer.lock"):
+        return _run_locked(task, raw, state, executor)
+
+
+def _run_locked(task, raw, state, executor):
+    ap = task.paths
+    old_manifest = read_current(ap.root)
+    previous = old_manifest.get("stages", {})
+    old_id = old_manifest.get("run_id", "")
+    snapshot = state / "runs" / old_id if len(old_id) == 32 and old_id.isalnum() else None
+    identity = {k: digest(v) for k, v in raw.items()}
+    run_id = uuid4().hex
+    work = task.workspace(state / "runs" / run_id)
+    records = {}
+    manifest = {
+        "schema": SCHEMA,
+        "run_id": run_id,
+        "inputs": identity,
+        "config": asdict(task.config),
+        "stages": records,
+    }
+    backends = {
+        external: _backend(next(s for s in task.stages if s.blender == external), task)
+        for external in {s.blender for s in task.stages}
+    }
+    dependencies = source_digests(PACKAGE_DIR)
+    work.ensure_dirs()
+    try:
+        for stage in task.stages:
+            start = time.perf_counter()
+            name = stage.name
+            params = {
+                "stage": name,
+                "revision": stage.revision,
+                "script": digest(PACKAGE_DIR / stage.script),
+                "helpers": dependencies(stage.script),
+                "backend": backends[stage.blender],
+                "flags": list(stage.flags),
+                "outputs": stage.outputs,
+                "upstream": {n: [records[n]["key"], records[n]["outputs"]] for n in stage.needs},
+            }
+            if stage.operation.source:
+                params["source"] = identity[stage.operation.source]
+            key = key_for(params)
+            old = previous.get(name, {})
+            hit = (not task.force or name in task.skip) and reusable(ap.root, old, key, stage.outputs)
+            if hit:
+                hit = snapshot is not None and reusable(snapshot, old, key, stage.outputs)
+            if hit:
+                _reuse_outputs(stage, snapshot, work)
+                outputs = old["outputs"]
+                print(f"[{name}] verified cache")
+            else:
+                if name in task.skip:
+                    raise ValueError(
+                        f"stage {name}: stale or missing cache, rerun without --skip-step{name}"
+                    )
+                executor(stage, command(task, stage, work), work)
+                outputs = checked_outputs(work.root, stage.outputs)
+                _validate_report(stage, work.root)
+            records[name] = {
+                "key": key,
+                "cached": hit,
+                "outputs": outputs,
+                "parameters": params,
+                "elapsed_sec": round(time.perf_counter() - start, 4),
+            }
+        publish(ap.root, work.root, manifest)
+    except BaseException:
+        # Only this invocation's unpublished workspace belongs to the failed attempt.
+        if not (work.root / "manifest.json").exists():
+            shutil.rmtree(work.root, ignore_errors=True)
+        raise
+    return manifest
+
+
+def _reuse_outputs(stage, snapshot, work):
+    for path in stage.outputs:
+        source = snapshot / path
+        # A snapshot has independent bytes from the editable compatibility paths.
+        try:
+            os.link(source, work.root / path)
+        except OSError:
+            shutil.copyfile(source, work.root / path)

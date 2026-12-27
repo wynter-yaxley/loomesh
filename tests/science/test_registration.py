@@ -177,13 +177,13 @@ def test_multiscale_affine_landmarks(tmp_path):
             str(PACKAGE_DIR / "step3_align_and_map.py"),
             "--artifact-dir",
             str(tmp_path),
-            "--coarse-only",
         ],
         env={**os.environ, "OPENCV_FOR_THREADS_NUM": "1"},
         check=True,
         timeout=240,
     )
-    with np.load(ap.coarse_alignment) as archive:
+    assert ap.align_check.is_file()
+    with np.load(ap.alignment_result) as archive:
         H = archive["H_ply_to_dng"]
         assert str(archive["chosen_mode"]) == "homog"
         assert not archive["flow_dx"].any() and not archive["flow_dy"].any()
@@ -193,3 +193,72 @@ def test_multiscale_affine_landmarks(tmp_path):
     print("multiscale median/p95/max (scan px)", np.percentile(error, [50, 95, 100]))
     assert np.isfinite(error).all() and np.percentile(error, 95) <= 1
     assert np.linalg.det(H) > 0
+
+
+def test_sparse_matches_recover_offset_and_reject_boundary_peaks():
+    from loomesh.core.registration.matching import match_patches_ncc
+
+    image = np.random.default_rng(164).random((405, 405), dtype=np.float32)
+    support = np.ones_like(image, bool)
+    shifted = np.roll(image, (-2, 4), axis=(0, 1))
+    points, shifts = match_patches_ncc(image, shifted, support)
+    assert points.shape == (9, 2)
+    np.testing.assert_allclose(shifts - [4, -2], 0, atol=0.05)
+    for photo, mask in ((np.roll(image, 22, axis=1), support), (image * 0, support), (image, ~support)):
+        assert not match_patches_ncc(image, photo, mask)[0].size
+
+
+def test_alignment_rejects_absent_or_constant_evidence():
+    from loomesh.core.registration.matching import (
+        ScanFeatures,
+        extract_photo_features,
+        masked_ncc,
+        scan_interior,
+    )
+    from loomesh.core.registration.refinement import refine_homography_ecc
+    from loomesh.core.registration.search import estimate_coarse_alignment
+
+    flat = np.zeros((16, 16), np.float32)
+    support = np.ones_like(flat, bool)
+    assert masked_ncc(flat, flat, ~support) == 0
+    with pytest.raises(ValueError, match="no registration support"):
+        scan_interior(support, flat)
+    scan = ScanFeatures(flat, support, flat, flat)
+    photo = extract_photo_features(flat + 1, sigma=2.5)
+    with pytest.raises(ValueError, match="no valid coarse"):
+        estimate_coarse_alignment(scan, photo)
+    with pytest.raises(ValueError, match="overlap or correlation"):
+        refine_homography_ecc(scan, photo, flat, np.eye(3), {"coarse_scale": 1.0, "gap": 0.3})
+
+
+def test_compact_alignment_dim_photo(tmp_path):
+    import json
+
+    import cv2
+
+    from loomesh import ArtifactPaths
+    from loomesh.core.contracts import PipelineConfig
+    from loomesh.workflows.global_alignment import estimate_global_alignment
+    from loomesh.workflows.local_alignment import refine_and_colorize
+    from tools.synthetic import scan
+
+    ply = tmp_path / "input.ply"
+    scan(ply)
+    paths = ArtifactPaths(tmp_path, ply_path=ply)
+    paths.ensure_dirs()
+    y, x = np.indices((200, 240))
+    relief = _motif(x, y, camera=False)
+    response = 0.23 * _motif(x, y, camera=True) + 0.01
+    np.savez(paths.ply_maps, normal_hf=relief, height_hp=relief, inner_mask=np.ones_like(x, bool))
+    np.savez(paths.ply_frame, origin=np.zeros(3), basis=np.eye(3), u_min=0, v_max=0, mm_per_px=0.15)
+    np.save(paths.dng_feat, response)
+    estimate_global_alignment(paths, coarse_only=False)
+    with pytest.raises(ValueError, match="sRGB"):
+        refine_and_colorize(paths, PipelineConfig(), from_coarse=False)
+    assert not paths.colored_ply.exists()
+    assert cv2.imwrite(str(paths.dng_srgb), (response * 255).astype("u1"))
+    refine_and_colorize(paths, PipelineConfig(), from_coarse=False)
+    with np.load(paths.alignment_result) as archive:
+        metrics = json.loads(str(archive["metrics_json"]))
+    assert metrics["flow_jac_min"] == metrics["flow_jac_max"] == 1
+    assert metrics["valid_fraction"] > 0.97 and paths.closeup_check.is_file()

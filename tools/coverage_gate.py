@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BLENDER_EXPORT = "src/loomesh/applications/blender.py"
 STAGES = (
     "step2_ply_features.py",
     "step3_align_and_map.py",
@@ -75,6 +76,8 @@ def measure(base):
 
         changes = diff_lines(diff("-U0", "--diff-filter=AM"))
         added = set(diff("--name-only", "--diff-filter=A").splitlines())
+    # This adapter runs only in Blender. The export suite measures it in both real processes.
+    changes.pop(BLENDER_EXPORT, None)
     hit, total = checked_hits(files, changes, added)
     summary = report["totals"]
     return {

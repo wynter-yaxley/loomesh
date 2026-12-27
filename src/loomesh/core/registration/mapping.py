@@ -1,0 +1,110 @@
+"""Shared pixel-center sampling and displacement in scan grid coordinates."""
+
+import numpy as np
+
+
+def bilinear_sample_f32(img2d: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    h, w = img2d.shape
+    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
+    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
+    x0 = np.floor(xc).astype(np.int32)
+    y0 = np.floor(yc).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    wx = (xc - x0).astype(np.float32)
+    wy = (yc - y0).astype(np.float32)
+    v00 = img2d[y0, x0]
+    v01 = img2d[y0, x1]
+    v10 = img2d[y1, x0]
+    v11 = img2d[y1, x1]
+    return (v00 * (1.0 - wx) + v01 * wx) * (1.0 - wy) + (v10 * (1.0 - wx) + v11 * wx) * wy
+
+
+def bilinear_sample_rgb_u8(rgb_img: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    h, w, _ = rgb_img.shape
+    xc = np.clip(xs.astype(np.float64), 0.0, w - 1.0)
+    yc = np.clip(ys.astype(np.float64), 0.0, h - 1.0)
+    x0 = np.floor(xc).astype(np.int32)
+    y0 = np.floor(yc).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    wx = (xc - x0).astype(np.float32)
+    wy = (yc - y0).astype(np.float32)
+    w00 = (1.0 - wx) * (1.0 - wy)
+    w01 = wx * (1.0 - wy)
+    w10 = (1.0 - wx) * wy
+    w11 = wx * wy
+    out = np.empty((*xs.shape, 3), dtype=np.uint8)
+    for c in range(3):
+        ch = rgb_img[..., c]
+        val = (
+            ch[y0, x0].astype(np.float32) * w00
+            + ch[y0, x1].astype(np.float32) * w01
+            + ch[y1, x0].astype(np.float32) * w10
+            + ch[y1, x1].astype(np.float32) * w11
+        )
+        out[..., c] = np.clip(np.rint(val), 0, 255).astype(np.uint8)
+    return out
+
+
+def map_scan_grid_to_image(
+    col: np.ndarray,
+    row: np.ndarray,
+    flow_dx: np.ndarray,
+    flow_dy: np.ndarray,
+    H_ply_to_dng: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Displace on the scan grid before projection. Invalid projections return NaN."""
+    valid = _inside(col, row, flow_dx.shape)
+    x, y = np.where(valid, col, 0.0), np.where(valid, row, 0.0)
+    x1 = x.astype(np.float64) + bilinear_sample_f32(flow_dx, x, y)
+    y1 = y.astype(np.float64) + bilinear_sample_f32(flow_dy, x, y)
+    H = H_ply_to_dng
+    with np.errstate(invalid="ignore", over="ignore"):
+        den = H[2, 0] * x1 + H[2, 1] * y1 + H[2, 2]
+        valid &= np.isfinite(den) & (np.abs(den) > 1e-10)
+
+        def project(i):
+            v = H[i, 0] * x1 + H[i, 1] * y1 + H[i, 2]
+            return np.divide(v, den, where=valid, out=np.full_like(den, np.nan))
+
+        return project(0), project(1)
+
+
+def _inside(x, y, shape):
+    h, w = shape[:2]
+    return (x >= 0) & (x <= w - 1) & (y >= 0) & (y <= h - 1)
+
+
+def sample_photo(
+    image: np.ndarray,
+    col: np.ndarray,
+    row: np.ndarray,
+    flow_dx: np.ndarray,
+    flow_dy: np.ndarray,
+    H: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Bilinear RGB or scalar samples and a measurement mask. Fill invalid samples with zero."""
+    x, y = map_scan_grid_to_image(col, row, flow_dx, flow_dy, H)
+    valid = _inside(x, y, image.shape)
+    sample = bilinear_sample_rgb_u8 if image.ndim == 3 else bilinear_sample_f32
+    values = sample(image, np.where(valid, x, 0.0), np.where(valid, y, 0.0))
+    values[~valid] = 0
+    return values, valid
+
+
+def selected_flow(alignment: dict, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    """Respect H-only decisions even in older archives containing diagnostic flow."""
+    mode = str(alignment.get("chosen_mode", "legacy"))
+    if mode == "homog":
+        return np.zeros(shape, np.float32), np.zeros(shape, np.float32)
+    if mode not in {"homog_plus_flow", "homog_plus_rbf", "legacy"}:
+        raise ValueError("unknown alignment mode")
+    dx, dy = alignment["flow_dx"], alignment["flow_dy"]
+    if dx.shape != shape or dy.shape != shape:
+        raise ValueError("incompatible flow grid")
+    return dx, dy
+
+
+# Compatibility for existing consumers of the file-oriented name.
+map_ply_grid_to_dng = map_scan_grid_to_image

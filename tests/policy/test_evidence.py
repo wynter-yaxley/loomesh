@@ -95,7 +95,7 @@ def test_required_m4_suites(tmp_path):
     ]
     for group, identifiers in (
         ("bench", {"PERF-02", "PERF-03", "BENCH-06"}),
-        ("blender", {"GLB-01", "GLB-02", "WEB-01"}),
+        ("blender", {"GLB-01", "GLB-02", "WEB-01", "PLY-RENDER-01"}),
     ):
         cases = required_cases(group)
         assert set(dict(cases)) == identifiers
@@ -103,6 +103,8 @@ def test_required_m4_suites(tmp_path):
         items = []
         for case, name in cases:
             module = "test_exports" if group == "blender" else "test_scale"
+            if case == "PLY-RENDER-01":
+                module = "test_render"
             if case == "BENCH-06":
                 module = "test_workload"
             items.append(f'<testcase classname="tests.{group}.{module}" name="{name}"/>')

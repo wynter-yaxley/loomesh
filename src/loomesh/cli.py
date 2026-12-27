@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .run_pipeline import main as _run_main
+from loomesh.applications.cli import main as _run_main
 
 
 def main() -> None:

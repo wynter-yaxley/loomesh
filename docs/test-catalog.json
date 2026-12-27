@@ -501,6 +501,30 @@
       "acceptance": "合成 DNG 到两版 GLB 与展平 PLY，核对准确度、峰值、阶段、吞吐与输出"
     },
     {
+      "milestone": "M5.75",
+      "suite": "policy",
+      "id": "ARCH-03",
+      "test": "test_repository_filenames",
+      "fixture": "仓库清单及嵌套包、测试与文档名称反例",
+      "acceptance": "Python 与包名为小写下划线，保留历史脚本入口，拒绝新增编号脚本和不合规文档名"
+    },
+    {
+      "milestone": "M5.75",
+      "suite": "integration",
+      "id": "ARCH-04",
+      "test": "test_source_invalidation",
+      "fixture": "隔离包副本，变更间接导入和未引用的模块",
+      "acceptance": "只重算使用变更代码的阶段及其下游，无关文件变化不破坏命中"
+    },
+    {
+      "milestone": "M5.75",
+      "suite": "blender",
+      "id": "PLY-RENDER-01",
+      "test": "test_colored_ply_render",
+      "fixture": "合成彩色三角网格、局部框架与真实 Blender",
+      "acceptance": "独立进程成功完成四视角彩色网格渲染，并校验输出图像"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",
