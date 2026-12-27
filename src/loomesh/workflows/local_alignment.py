@@ -7,7 +7,7 @@ import numpy as np
 from loomesh.core.contracts import PipelineConfig
 from loomesh.core.io_ply import write_colors
 from loomesh.core.registration.local import refine_local_alignment
-from loomesh.core.registration.mapping import sample_photo
+from loomesh.core.registration.mapping import map_scan_grid_to_image, sample_image
 from loomesh.core.registration.matching import (
     ScanFeatures,
     extract_photo_features,
@@ -42,9 +42,10 @@ def _write_colors(paths, frame, dng_rgb, dng_feat, alignment, H_ply_to_dng):
     total_rgb_sum = np.zeros(3, dtype=np.float64)
 
     emb_samples = []
+    remaining = 50_000
 
     def sample_colors(arr):
-        nonlocal n_oob, emb_rgb_sum, emb_cnt, bg_rgb_sum, bg_cnt, total_rgb_sum
+        nonlocal remaining, n_oob, emb_rgb_sum, emb_cnt, bg_rgb_sum, bg_cnt, total_rgb_sum
         dx = arr["x"].astype(np.float64) - ox
         dy = arr["y"].astype(np.float64) - oy
         dz = arr["z"].astype(np.float64) - oz
@@ -53,18 +54,22 @@ def _write_colors(paths, frame, dng_rgb, dng_feat, alignment, H_ply_to_dng):
         col = (u - u_min) * inv_res
         row = (v_max - v) * inv_res
 
-        rgb, valid = sample_photo(dng_rgb, col, row, flow_dx, flow_dy, H_ply_to_dng)
+        x, y = map_scan_grid_to_image(col, row, flow_dx, flow_dy, H_ply_to_dng)
+        rgb, valid = sample_image(dng_rgb, x, y)
         vertex_masks.append(valid)
         n_oob += len(valid) - int(valid.sum())
         total_rgb_sum += rgb.sum(axis=0)
-        fval, _ = sample_photo(dng_feat, col, row, flow_dx, flow_dy, H_ply_to_dng)
+        fval, _ = sample_image(dng_feat, x, y)
         is_emb = fval > 0.55
         is_bg = (fval == 0.0) & valid
         if is_emb.any():
-            emb_rgb_sum += rgb[is_emb].sum(axis=0)
-            emb_cnt += int(is_emb.sum())
-            if len(emb_samples) < 50000:
-                emb_samples.append(rgb[is_emb][:: max(1, int(is_emb.sum()) // 3000)])
+            colors = rgb[is_emb]
+            emb_rgb_sum += colors.sum(axis=0)
+            emb_cnt += len(colors)
+            if remaining:
+                sample = colors[:: max(1, len(colors) // 3000)][:remaining].copy()
+                emb_samples.append(sample)
+                remaining -= len(sample)
         if is_bg.any():
             bg_rgb_sum += rgb[is_bg].sum(axis=0)
             bg_cnt += int(is_bg.sum())

@@ -11,9 +11,11 @@ from time import perf_counter, process_time
 import numpy as np
 import psutil
 
+from loomesh.core.assets.textures import bake_albedo
 from loomesh.core.geometry import pca_frame
-from loomesh.core.io_ply import write_colors
+from loomesh.core.io_ply import inspect_ply, write_colors
 from loomesh.core.registration.mapping import bilinear_sample_f32
+from loomesh.core.scan import ScanFrame, rasterize_scan
 
 
 def _peak(process):
@@ -86,9 +88,64 @@ def validate(result):
         raise RuntimeError("resource growth exceeded the smoke budget")
 
 
+def _grid_file(path, side):
+    """One distinct sample per cell, two CCW triangles per quad."""
+    y, x = np.indices((side, side), dtype=np.float32)
+    vertices = np.zeros((side, side, 6), "<f4")
+    vertices[..., 0], vertices[..., 1], vertices[..., 5] = x, -y, 1
+    corners = np.arange(side * side, dtype="<i4").reshape(side, side)[:-1, :-1].ravel()
+    faces = np.empty((corners.size, 2), dtype=[("count", "u1"), ("vertices", "<i4", 3)])
+    faces["count"] = 3
+    faces["vertices"] = corners[:, None, None] + np.array([[0, side, 1], [1, side, side + 1]], "<i4")
+    with path.open("wb") as stream:
+        header = f"ply\nformat binary_little_endian 1.0\nelement vertex {x.size}\n"
+        header += "".join(f"property float {name}\n" for name in ("x", "y", "z", "nx", "ny", "nz"))
+        header += f"element face {faces.size}\nproperty list uchar int vertex_indices\nend_header\n"
+        stream.write(header.encode())
+        vertices.tofile(stream)
+        faces.tofile(stream)
+    return faces.size
+
+
+def dense_surface(folder, side):
+    """Separately exercise large grids, full face tails and texture tiles outside frozen v1."""
+    src, dst = folder / "dense.ply", folder / "colored.ply"
+    triangles = _grid_file(src, side)
+    start = perf_counter()
+    layout = inspect_ply(src)
+    frame = ScanFrame(np.zeros(3), np.eye(3), np.ones(3), 0, side - 1, 1 - side, 0, 0, 0, 1)
+    points = np.memmap(src, layout.dtype, "r", len(layout.header), shape=(layout.n_verts,))
+    grid = rasterize_scan(points, frame)
+    write_colors(src, dst, lambda chunk: np.full((len(chunk), 3), 127, "u1"))
+    output = inspect_ply(dst)
+    if grid.measured_count != side**2 or output.n_faces != triangles:
+        raise ValueError("dropped vertices or faces")
+    with src.open("rb") as before, dst.open("rb") as after:
+        before.seek(layout.tail)
+        after.seek(output.tail)
+        while block := before.read(1 << 20):
+            if block != after.read(len(block)):
+                raise ValueError("changed face indices")
+    photo = np.full((side, side, 3), 127, "u1")
+    zero = np.zeros((side, side), "f4")
+    texture, valid, measured = bake_albedo(photo, grid.valid_mask, zero, zero, np.eye(3))
+    if not np.all(texture[valid & measured] == 127) or not measured[1:-1, 1:-1].all():
+        raise ValueError("invalid texture sample")
+    return {
+        "points": side**2,
+        "triangles": triangles,
+        "grid_pixels": grid.valid_mask.size,
+        "texture_pixels": measured.size,
+        "wall_s": perf_counter() - start,
+        "process_peak_bytes": _peak(psutil.Process()),
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--extended", action="store_true")
     args = parser.parse_args()
     report = measure(None, size=512 if args.extended else 256, repeats=10 if args.extended else 4)
+    with TemporaryDirectory() as tmp:
+        report["dense_surface"] = dense_surface(Path(tmp), 1024 if args.extended else 512)
     print(json.dumps(report, sort_keys=True, allow_nan=False))

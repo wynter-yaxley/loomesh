@@ -68,3 +68,7 @@ python -m tools.workstation --size workstation --samples 4 --browser
 | 再加去影 | 2.35° | 2.22 | 0 |
 
 全局平滑在这个测区得到更低的平均角误差，同时污染保护区。两种 TPS 在远离针脚的底布区表现接近，针脚体积的差异更明显。这也是同时保留多项指标的原因。
+
+### 独立网格压力检查
+
+资源作业的 `python tools/benchmark.py` 另列 dense_surface。常规边长 512，扩展用 `--extended`，边长 1024。每格一个不同顶点，每四邻格构成两个三角面。核对实测格总数、面尾字节、1.5 倍纹理采样和边界。wall_s 从读 PLY 至检查纹理，排除生成文件，process_peak_bytes 为整个进程的高水位。此检查和 REG-04 均独立于冻结的 v1 协议，不进入其历史窗口。

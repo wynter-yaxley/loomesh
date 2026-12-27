@@ -43,9 +43,16 @@ def bake_albedo(
     v_uv_a = 1.0 - (iy + 0.5) / float(H_a)
     col_1d = u_uv_a * float(width) - 0.5
     row_1d = (1.0 - v_uv_a) * float(height) - 0.5
-    col_a, row_a = np.meshgrid(col_1d, row_1d)
-
-    albedo_rgb, measured = sample_photo(rgb, col_a, row_a, flow_dx, flow_dy, scan_to_image)
+    albedo_rgb = np.empty((H_a, W_a, 3), np.uint8)
+    measured = np.empty((H_a, W_a), bool)
+    # Only sampling is pointwise. Apply padding once on the full image, across tile seams.
+    rows = max(1, 262144 // W_a)
+    for start in range(0, H_a, rows):
+        tile = slice(start, start + rows)
+        col_a, row_a = np.meshgrid(col_1d, row_1d[tile])
+        albedo_rgb[tile], measured[tile] = sample_photo(
+            rgb, col_a, row_a, flow_dx, flow_dy, scan_to_image
+        )
     # Dilate valid cloth edge 6 px outward on supersampled albedo to eliminate seam bleeding
     valid_hr = cv2.resize(valid.astype(np.uint8), (W_a, H_a), interpolation=cv2.INTER_NEAREST).astype(
         bool

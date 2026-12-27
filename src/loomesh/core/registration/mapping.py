@@ -86,6 +86,11 @@ def sample_photo(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Bilinear RGB or scalar samples and a measurement mask. Fill invalid samples with zero."""
     x, y = map_scan_grid_to_image(col, row, flow_dx, flow_dy, H)
+    return sample_image(image, x, y)
+
+
+def sample_image(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Sample precomputed photo coordinates, checking each image's actual extent."""
     valid = _inside(x, y, image.shape)
     sample = bilinear_sample_rgb_u8 if image.ndim == 3 else bilinear_sample_f32
     values = sample(image, np.where(valid, x, 0.0), np.where(valid, y, 0.0))

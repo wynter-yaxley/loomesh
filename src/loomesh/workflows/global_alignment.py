@@ -42,10 +42,12 @@ def estimate_global_alignment(paths: ArtifactPaths, *, coarse_only: bool) -> Non
         photo = extract_photo_features(response, sigma=2.5)
         initial, coarse, diagnostics = estimate_coarse_alignment(scan, photo)
         H, quality = refine_homography_ecc(scan, photo, coarse, initial, diagnostics)
-        metrics, images = compare_diagnostic_flow(scan, photo, load_srgb(paths), H)
-        metrics.update(quality)
+        metrics = quality
         diagnostics.pop("gap")
-        preview = scan, images
+        if not coarse_only:
+            scores, images = compare_diagnostic_flow(scan, photo, load_srgb(paths), H)
+            metrics.update(scores)
+            preview = scan, images
 
     # Both estimators publish the same v1 record. Diagnostic flow never colors a surface.
     zeros = np.zeros_like(normals)
