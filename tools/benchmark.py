@@ -114,10 +114,12 @@ def dense_surface(folder, side):
     start = perf_counter()
     layout = inspect_ply(src)
     inspected = perf_counter()
-    frame = ScanFrame(np.zeros(3), np.eye(3), np.ones(3), 0, side - 1, 1 - side, 0, 0, 0, 1)
+    frame = ScanFrame(np.zeros(3), np.eye(3), np.ones(3), 0, side - 1, 1 - side, 0, 0, 0, 1, np.zeros(2))
     points = np.memmap(src, layout.dtype, "r", len(layout.header), shape=(layout.n_verts,))
     grid = rasterize_scan(points, frame)
     projected = perf_counter()
+    if not grid.valid_mask.all() or grid.height_mm.any() or grid.normal_u.any() or grid.normal_v.any():
+        raise ValueError("changed plane geometry or boundary support")
     write_colors(src, dst, lambda chunk: np.full((len(chunk), 3), 127, "u1"))
     output = inspect_ply(dst)
     if grid.measured_count != side**2 or output.n_faces != triangles:
@@ -151,8 +153,11 @@ def dense_surface(folder, side):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--workstation", action="store_true", help="Run 10,240,000 distinct vertices")
     args = parser.parse_args()
     report = measure(None, size=512 if args.extended else 256, repeats=10 if args.extended else 4)
     with TemporaryDirectory() as tmp:
-        report["dense_surface"] = dense_surface(Path(tmp), 1024 if args.extended else 512)
+        report["dense_surface"] = dense_surface(
+            Path(tmp), 3200 if args.workstation else (1024 if args.extended else 512)
+        )
     print(json.dumps(report, sort_keys=True, allow_nan=False))

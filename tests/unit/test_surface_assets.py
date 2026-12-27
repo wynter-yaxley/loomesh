@@ -150,7 +150,8 @@ def test_albedo_mask_uses_nearest_pixel_centers():
     np.testing.assert_array_equal(result, valid[np.ix_(indices, indices)])
 
 
-def test_sloped_uv_normal_roundtrip():
+def test_sloped_uv_normal_roundtrip(monkeypatch):
+    from loomesh.core.assets import normals as baker
     from loomesh.core.assets.gltf import _attributes
 
     row, col = np.indices((41, 41))
@@ -166,6 +167,9 @@ def test_sloped_uv_normal_roundtrip():
     ) / np.sqrt(5)
     scan = ScanNormals(np.broadcast_to(micro, (*valid.shape, 3)), valid, micro[2])
     texture = bake_tangent_normals(mesh.grid_normals, scan, valid, valid)
+    monkeypatch.setattr(baker, "GRID_TILE_PIXELS", 7 * 41)
+    tiled = bake_tangent_normals(mesh.grid_normals, scan, valid, valid)
+    np.testing.assert_array_equal(tiled.rgb, texture.rgb)
     n, t = normals[60], tangents[60, :3]
     decoded = (texture.rgb[20, 20] / 127.5 - 1) @ np.stack([t, np.cross(n, t), n])
     u, v = mesh.rotation @ micro[:2]

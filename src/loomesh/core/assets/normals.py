@@ -7,7 +7,7 @@ import numpy as np
 
 from loomesh.core.assets.mesh import MESH_STEP
 from loomesh.core.raster import ScanAccumulator
-from loomesh.core.registration.mapping import bilinear_sample_f32
+from loomesh.core.registration.mapping import GRID_TILE_PIXELS, bilinear_sample_f32
 
 
 @dataclass(frozen=True)
@@ -37,16 +37,17 @@ class TangentMap:
     handedness: float
 
 
-def _tangent_frame(grid_normals, shape):
+def _tangent_frame(grid_normals, shape, start):
     row, col = np.indices(shape, dtype=np.float32)
     col /= float(MESH_STEP)
+    row += start
     row /= float(MESH_STEP)
     normal = np.empty((*shape, 3), dtype=np.float32)
     for k in range(3):
         normal[..., k] = bilinear_sample_f32(grid_normals[..., k], col, row)
     nl_len = np.linalg.norm(normal, axis=-1, keepdims=True)
     nl_good = nl_len[..., 0] > 1e-6
-    normal[nl_good] /= nl_len[nl_good]
+    np.divide(normal, nl_len, out=normal, where=nl_good[..., None])
     normal[~nl_good] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
     # On a height grid the UV derivative along +u has zero v component.
@@ -55,7 +56,7 @@ def _tangent_frame(grid_normals, shape):
     tangent[..., 2] = -normal[..., 0]
     tl_len = np.linalg.norm(tangent, axis=-1, keepdims=True)
     tl_good = tl_len[..., 0] > 1e-6
-    tangent[tl_good] /= tl_len[tl_good]
+    np.divide(tangent, tl_len, out=tangent, where=tl_good[..., None])
     tangent[~tl_good] = np.array([1.0, 0.0, 0.0], dtype=np.float32)
     bitangent = np.cross(normal, tangent)
     return tangent, bitangent, normal
@@ -65,33 +66,37 @@ def bake_tangent_normals(
     grid_normals: np.ndarray, scan: ScanNormals, valid: np.ndarray, inner: np.ndarray
 ) -> TangentMap:
     """Remove the triangle surface tilt and encode a right-handed OpenGL normal map."""
-    tangent, bitangent, normal = _tangent_frame(grid_normals, valid.shape)
-    hand_dot = float(np.sum(np.cross(tangent, bitangent) * normal, axis=-1)[inner].mean())
-
-    tx = np.sum(scan.vectors * tangent, axis=-1)
-    ty = np.sum(scan.vectors * bitangent, axis=-1)
-    tz = np.sum(scan.vectors * normal, axis=-1)
-    tz = np.maximum(tz, 0.25)
-    t_len = np.sqrt(tx * tx + ty * ty + tz * tz)
-    tx /= t_len
-    ty /= t_len
-    tz /= t_len
-
+    h, w = valid.shape
+    rows = max(1, GRID_TILE_PIXELS // w)
+    normal_rgb = np.empty((h, w, 3), dtype=np.uint8)
+    tx, ty = np.empty((2, h, w), dtype=np.float32)
     n_safe = cv2.erode((valid & scan.valid).astype(np.uint8), np.ones((3, 3), dtype=np.uint8)).astype(
         bool
     )
-    tx[~n_safe] = 0.0
-    ty[~n_safe] = 0.0
-    tz[~n_safe] = 1.0
-    normal_rgb = np.stack(
-        [
-            np.clip(np.rint((tx * 0.5 + 0.5) * 255.0), 0, 255),
-            np.clip(np.rint((ty * 0.5 + 0.5) * 255.0), 0, 255),
-            np.clip(np.rint((tz * 0.5 + 0.5) * 255.0), 0, 255),
-        ],
-        axis=-1,
-    ).astype(np.uint8)
+    handed = 0.0
+    for start in range(0, h, rows):
+        tile = slice(start, start + rows)
+        rgb, x, y, score = _encode_tile(
+            grid_normals, scan.vectors[tile], n_safe[tile], inner[tile], start
+        )
+        normal_rgb[tile], tx[tile], ty[tile] = rgb, x, y
+        handed += score
+    hand_dot = float(handed / max(1, inner.sum()))
     return TangentMap(normal_rgb, tx, ty, n_safe, hand_dot)
+
+
+def _encode_tile(grid_normals, vectors, safe, inner, start):
+    tangent, bitangent, normal = _tangent_frame(grid_normals, safe.shape, start)
+    score = np.sum(np.cross(tangent, bitangent) * normal, axis=-1)[inner].sum(dtype=np.float64)
+    tx, ty, tz = (np.einsum("...i,...i->...", vectors, axis) for axis in (tangent, bitangent, normal))
+    np.maximum(tz, 0.25, out=tz)
+    length = np.sqrt(tx * tx + ty * ty + tz * tz)
+    rgb = np.empty((*safe.shape, 3), dtype=np.uint8)
+    for channel, component in enumerate((tx, ty, tz)):
+        component /= length
+        component[~safe] = float(channel == 2)
+        rgb[..., channel] = np.clip(np.rint((component * 0.5 + 0.5) * 255.0), 0, 255)
+    return rgb, tx, ty, score
 
 
 def normal_statistics(texture: TangentMap, cloth: np.ndarray, embroidery: np.ndarray) -> dict:

@@ -38,3 +38,15 @@ def test_translated_scan_preserves_pixel_centers(dtype):
         rgb, valid = sample_photo(image, col, row, flow, flow, H)
         assert valid.all() and np.all(rgb == 200)
         assert rasterize_scan(vertices, f).measured_count == x.size
+
+
+def test_accumulate_dense_and_scattered_chunks():
+    from loomesh.core.raster import ScanAccumulator
+
+    grid = ScanAccumulator((11, 19), height=True)
+    for ids in (np.array([10, 11, 11, 13]), np.array([1, 11, 208, 208])):
+        grid.add(ids % 19, ids // 19, ids, ids, ids, ids)
+    expected = np.bincount([10, 11, 11, 13, 1, 11, 208, 208])
+    np.testing.assert_array_equal(grid.count.ravel(), expected)
+    for plane in grid.sums:
+        np.testing.assert_array_equal(plane.ravel(), expected * np.arange(209))

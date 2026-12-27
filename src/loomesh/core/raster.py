@@ -17,9 +17,19 @@ class ScanAccumulator:
 
     def add(self, col: np.ndarray, row: np.ndarray, *components: np.ndarray) -> None:
         index = np.rint(row).astype(np.intp) * self.count.shape[1] + np.rint(col).astype(np.intp)
-        self.count.ravel()[:] += np.bincount(index, minlength=self.count.size).astype(np.int32)
+        # Bound scratch storage even for a sparse scan spread over the entire grid.
+        if not index.size:
+            return
+        start, stop = int(index.min()), int(index.max()) + 1
+        if stop - start > 2 * len(index):
+            np.add.at(self.count.ravel(), index, 1)
+            for total, component in zip(self.sums, components, strict=True):
+                np.add.at(total.ravel(), index, component)
+            return
+        index -= start
+        self.count.ravel()[start:stop] += np.bincount(index)
         for total, component in zip(self.sums, components, strict=True):
-            total.ravel()[:] += np.bincount(index, weights=component, minlength=self.count.size)
+            total.ravel()[start:stop] += np.bincount(index, weights=component)
 
     def resolve(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Return averages, direct support, closed support and usable normal mask."""
