@@ -102,7 +102,7 @@ def _save_alignment(path, al, H, alignment, vertex_valid):
         coarse_flip=al["coarse_flip"],
         coarse_angle_deg=al["coarse_angle_deg"],
         coarse_scale=al["coarse_scale"],
-        coarse_top3_ncc=al["coarse_top3_ncc"],
+        coarse_ncc_scores=al["coarse_ncc_scores"],
         metrics_json=np.array(json.dumps(alignment.metrics)),
     )
 
@@ -112,9 +112,11 @@ def refine_and_colorize(paths: ArtifactPaths, config: PipelineConfig, *, from_co
     paths.ensure_dirs()
     with np.load(paths.coarse_alignment if from_coarse else paths.alignment_result) as archive:
         al = {k: archive[k] for k in archive.files if k.startswith(("H_", "coarse_", "metrics_"))}
+    if "coarse_ncc_scores" not in al:
+        al["coarse_ncc_scores"] = al.pop("coarse_top3_ncc")
     H = al["H_ply_to_dng"].astype(np.float64)
     coarse = json.loads(str(al["metrics_json"]))
-    scores = al["coarse_top3_ncc"]
+    scores = al["coarse_ncc_scores"]
     gap = float(scores[0] - scores[1]) if len(scores) >= 2 else 0.0
     bgr = load_srgb(paths)
     response, normals, height, interior = load_alignment_inputs(paths)

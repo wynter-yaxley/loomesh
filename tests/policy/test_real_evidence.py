@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from loomesh import pipeline
+from loomesh.core.files import digest
 from loomesh.workflows import runner
-from loomesh.workflows.manifest import digest
 from loomesh.workflows.paths import PACKAGE_DIR
 from tools.real_evidence import _measure_profiles, check_inventory, evaluate, landmark_errors
 

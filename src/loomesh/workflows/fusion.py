@@ -28,8 +28,8 @@ class Operation(NamedTuple):
 OPERATIONS = {
     "1": Operation("prepare_photo", 3, source="dng", ply=""),
     "2": Operation("prepare_scan", 3, source="ply"),
-    "3a": Operation("estimate_global_alignment", 6, ply=""),
-    "3b": Operation("refine_and_colorize", 5),
+    "3a": Operation("estimate_global_alignment", 7, ply=""),
+    "3b": Operation("refine_and_colorize", 6),
     "4": Operation("render_scan_preview", 4, blender=True, ply="colored_ply"),
     "5a": Operation("bake_surface_assets", 5),
     "6a": Operation("flatten_surface", 5),

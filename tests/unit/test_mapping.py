@@ -35,5 +35,6 @@ def test_selected_flow():
     assert np.all(selected_flow(archive, flow.shape))
     with pytest.raises(ValueError, match="incompatible"):
         selected_flow(archive, (4, 3))
-    with pytest.raises(ValueError, match="unknown"):
-        selected_flow({"chosen_mode": "rejected"}, flow.shape)
+    for mode in ({"chosen_mode": "rejected"}, {"flow_dx": flow, "flow_dy": flow}):
+        with pytest.raises(ValueError, match="unknown"):
+            selected_flow(mode, flow.shape)

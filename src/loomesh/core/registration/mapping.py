@@ -101,11 +101,11 @@ def sample_image(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[np.nd
 
 
 def selected_flow(alignment: dict, shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
-    """Respect H-only decisions even in older archives containing diagnostic flow."""
-    mode = str(alignment.get("chosen_mode", "legacy"))
+    """Never apply diagnostic flow without an explicit registration decision."""
+    mode = str(alignment.get("chosen_mode", ""))
     if mode == "homog":
         return np.zeros(shape, np.float32), np.zeros(shape, np.float32)
-    if mode not in {"homog_plus_flow", "homog_plus_rbf", "legacy"}:
+    if mode != "homog_plus_rbf":
         raise ValueError("unknown alignment mode")
     dx, dy = alignment["flow_dx"], alignment["flow_dy"]
     if dx.shape != shape or dy.shape != shape:

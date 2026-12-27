@@ -10,8 +10,9 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.optimize import root
 
+from loomesh.core.files import digest
 from loomesh.workflows.fusion import OPERATIONS
-from loomesh.workflows.manifest import digest, key_for, read_current, snapshot_matches
+from loomesh.workflows.manifest import key_for, read_current, snapshot_matches
 from loomesh.workflows.sources import dependency_index
 
 

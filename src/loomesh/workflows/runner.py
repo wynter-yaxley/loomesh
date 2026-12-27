@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from loomesh.core.files import digest
 from loomesh.core.io_ply import check_distinct, exclusive
 from loomesh.workflows.fusion import Plan, Stage
 from loomesh.workflows.manifest import (
     SCHEMA,
     checked_outputs,
-    digest,
     key_for,
     publish,
     publish_hit,

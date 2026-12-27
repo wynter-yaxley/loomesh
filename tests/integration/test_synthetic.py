@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 
 from loomesh import pipeline
-from loomesh.workflows.manifest import digest, read_current
+from loomesh.core.files import digest
+from loomesh.workflows.manifest import read_current
 from tools.synthetic import SPOTS, camera, scan
 
 
@@ -32,6 +33,7 @@ def test_synthetic_pipeline(tmp_path):
     assert read_current(ap.root) == json.loads(json.dumps(result))
     assert set(result["stages"]) == {"1", "2", "3a", "3b", "5a", "6a"}
     with np.load(ap.alignment_result) as registration:
+        assert registration["coarse_ncc_scores"].shape == (2,)
         info = json.loads(str(registration["metrics_json"]))
         assert info["mode"] == "homog" and info["reason"] == "insufficient_distinct_matches"
         assert not registration["flow_dx"].any() and not registration["flow_dy"].any()

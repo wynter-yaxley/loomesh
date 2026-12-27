@@ -78,7 +78,7 @@ def _signed_flow(ply_sub, warped_mix_homog, inner_clean):
 def compare_diagnostic_flow(
     scan: ScanFeatures, photo: PhotoFeatures, bgr: np.ndarray, H: np.ndarray
 ) -> tuple[dict, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """Evaluate flow on projected features. Return scores and arrays for the legacy preview."""
+    """Evaluate flow on projected features. Return scores and arrays for the diagnostic preview."""
     ply_sub, inner_clean, _, _ = scan
 
     def warp(src, border):

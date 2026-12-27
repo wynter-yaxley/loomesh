@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from loomesh.core.files import digest as digest
+from loomesh.core.files import digest
 from loomesh.core.io_ply import atomic_output
 
 SCHEMA = 2

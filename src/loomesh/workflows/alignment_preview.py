@@ -72,7 +72,7 @@ def _overview_panels(scan, reference, candidate, features, final_bgr, padding):
 def render_coarse_preview(
     path: Path, scan: ScanFeatures, preview: tuple[np.ndarray, np.ndarray, np.ndarray], metrics: dict
 ) -> None:
-    """Generate the legacy full-view overlay when invoked without --coarse-only."""
+    """Generate the diagnostic full-view overlay when invoked without --coarse-only."""
     canvas, _ = _overview_panels(scan, *preview, preview[0], 80)
     pw_vis = 900
     chosen_mode = "homog"

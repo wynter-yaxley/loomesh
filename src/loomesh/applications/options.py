@@ -2,7 +2,7 @@
 
 from argparse import ArgumentParser
 
-from loomesh.core.contracts import PipelineConfig as PipelineConfig
+from loomesh.core.contracts import PipelineConfig
 
 
 def add_projection_options(parser: ArgumentParser) -> None:

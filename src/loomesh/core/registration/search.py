@@ -261,7 +261,7 @@ def estimate_coarse_alignment(
             "coarse_flip": fine[1],
             "coarse_angle_deg": fine[2],
             "coarse_scale": fine[3],
-            "coarse_top3_ncc": [d[0] for d in distinct],
+            "coarse_ncc_scores": [d[0] for d in distinct],
             "gap": gap,
         },
     )

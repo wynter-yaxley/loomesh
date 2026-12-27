@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from loomesh.core.assets.gltf import write_glb
-from loomesh.workflows.manifest import digest
+from loomesh.core.files import digest
 from tools.asset_fixture import make_assets
 from tools.gltf import _array, _texture, read_glb, verify_mesh
 

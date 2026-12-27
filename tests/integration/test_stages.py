@@ -44,7 +44,9 @@ def test_project_bake_and_flatten(tmp_path):
     np.save(ap.dng_feat, feature)
     assert cv2.imwrite(str(ap.dng_srgb), np.full((*shape, 3), 180, dtype="u1"))
     zeros = np.zeros(shape, dtype="f4")
-    np.savez(ap.alignment_result, H_ply_to_dng=np.eye(3), flow_dx=zeros, flow_dy=zeros)
+    np.savez(
+        ap.alignment_result, H_ply_to_dng=np.eye(3), chosen_mode="homog", flow_dx=zeros, flow_dy=zeros
+    )
     invoke("5a", "--textures-only")
     assert ap.albedo_png.is_file() and ap.roughness_png.is_file()
     assert not ap.mesh_data.exists()
@@ -71,6 +73,7 @@ def test_project_bake_and_flatten(tmp_path):
     np.savez(
         ap.alignment_result,
         H_ply_to_dng=np.eye(3),
+        chosen_mode="homog",
         flow_dx=np.zeros_like(height),
         flow_dy=np.zeros_like(height),
     )

@@ -25,7 +25,7 @@ def _compact_diagnostics(initial, quality):
         "coarse_flip": quality["handedness"] < 0,
         "coarse_angle_deg": np.degrees(np.arctan2(initial[1, 0], initial[0, 0])),
         "coarse_scale": np.sqrt(abs(np.linalg.det(initial))),
-        "coarse_top3_ncc": [score, score - quality["gap"]],
+        "coarse_ncc_scores": [score, score - quality["gap"]],
     }
 
 
@@ -49,7 +49,7 @@ def estimate_global_alignment(paths: ArtifactPaths, *, coarse_only: bool) -> Non
             metrics.update(scores)
             preview = scan, images
 
-    # Both estimators publish the same v1 record. Diagnostic flow never colors a surface.
+    # Both estimators publish the same score vector. Diagnostic flow never colors a surface.
     zeros = np.zeros_like(normals)
     np.savez_compressed(
         paths.coarse_alignment if coarse_only else paths.alignment_result,
