@@ -50,6 +50,7 @@ def test_flat_mesh_reversed_normals_and_enclosed_gap():
     measured[6, 8] = False
     row, col = np.where(measured)
     grid = ScanAccumulator(valid.shape)
+    assert not resolve_normals(grid).valid.any()
     grid.add(col, row, col * 0, row * 0, -np.ones_like(row))
     normals = resolve_normals(grid)
     assert normals.mean_w < 0 and normals.valid[6, 8]
@@ -147,3 +148,27 @@ def test_albedo_mask_uses_nearest_pixel_centers():
     _, result, _ = bake_albedo(rgb, valid, zero, zero, np.eye(3))
     indices = np.floor((np.arange(50) + 0.5) * 33 / 50).astype(int)
     np.testing.assert_array_equal(result, valid[np.ix_(indices, indices)])
+
+
+def test_sloped_uv_normal_roundtrip():
+    from loomesh.core.assets.gltf import _attributes
+
+    row, col = np.indices((41, 41))
+    valid = np.ones_like(row, bool)
+    frame = {"mm_per_px": 1.0, "u_min": 0, "v_max": 0}
+    mesh = build_surface_mesh(0.5 * (col - row), valid, frame, np.eye(3))
+    _, normals, tangents, _, _ = _attributes(
+        {"vertices": mesh.vertices_m, "uvs": mesh.uvs, "faces": mesh.faces}
+    )
+    angle = np.deg2rad(20)
+    micro = np.cos(angle) * np.array([-1, -1, 2]) / np.sqrt(6) + np.sin(angle) * np.array(
+        [2, 0, 1]
+    ) / np.sqrt(5)
+    scan = ScanNormals(np.broadcast_to(micro, (*valid.shape, 3)), valid, micro[2])
+    texture = bake_tangent_normals(mesh.grid_normals, scan, valid, valid)
+    n, t = normals[60], tangents[60, :3]
+    decoded = (texture.rgb[20, 20] / 127.5 - 1) @ np.stack([t, np.cross(n, t), n])
+    u, v = mesh.rotation @ micro[:2]
+    error = np.rad2deg(np.arccos(np.dot(decoded, [u, micro[2], -v]) / np.linalg.norm(decoded)))
+    print("normal round trip degrees", error)
+    assert error < 1

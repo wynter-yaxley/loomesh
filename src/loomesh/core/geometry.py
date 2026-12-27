@@ -40,24 +40,34 @@ def project_normals(
 
 
 def grid_coordinates(
-    u: np.ndarray, v: np.ndarray, u_min: float, v_max: float, spacing: float
+    u: np.ndarray,
+    v: np.ndarray,
+    u_min: float,
+    v_max: float,
+    spacing: float,
+    edge_snap: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Divide as in ScanFrame.shape so the last pixel center stays in bounds."""
 
-    def pixels(delta):
+    def pixels(delta, axis):
         value = delta / spacing
         nearest = np.rint(value)
-        # Round only floating-point noise at integer centers. Never clip to the grid.
+        # Only the measured endpoint can fall beyond its rounded last center.
+        if edge_snap is not None:
+            last = edge_snap[axis]
+            value = np.where((value > np.rint(last)) & (value <= last), np.rint(last), value)
         return np.where(
             np.abs(value - nearest) <= (8 * np.finfo(float).eps) * np.abs(nearest), nearest, value
         )
 
-    return pixels(u - u_min), pixels(v_max - v)
+    return pixels(u - u_min, 0), pixels(v_max - v, 1)
 
 
 def project_grid(vertices: np.ndarray, frame: dict) -> tuple[np.ndarray, np.ndarray]:
     u, v = project_local(vertices, frame["origin"], frame["basis"][:2])
-    return grid_coordinates(u, v, frame["u_min"], frame["v_max"], frame["mm_per_px"])
+    return grid_coordinates(
+        u, v, frame["u_min"], frame["v_max"], frame["mm_per_px"], frame.get("edge_snap")
+    )
 
 
 def pixel_uv(col: np.ndarray, row: np.ndarray, width: int, height: int) -> np.ndarray:

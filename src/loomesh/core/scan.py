@@ -33,6 +33,7 @@ class ScanFrame:
     w_min: float
     w_max: float
     spacing_mm_per_px: float
+    edge_snap: np.ndarray
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -42,6 +43,7 @@ class ScanFrame:
             self.u_min,
             self.v_max,
             self.spacing_mm_per_px,
+            self.edge_snap,
         )
         return int(np.ceil(row)) + 1, int(np.ceil(col)) + 1
 
@@ -82,6 +84,12 @@ def estimate_scan_frame(vertices: np.ndarray, spacing_mm_per_px: float) -> ScanF
         for i, component in enumerate(coords):
             lower[i] = min(lower[i], float(component.min()))
             upper[i] = max(upper[i], float(component.max()))
+    # Sum the two endpoint rounding bounds in the projected PLY coordinate system.
+    span = (upper[:2] - lower[:2]) / spacing_mm_per_px
+    bound = np.abs(origin) + np.maximum(abs(lower), abs(upper)) @ abs(basis)
+    ulps = np.array([np.spacing(vertices.dtype[k].type(x)) for k, x in zip("xyz", bound, strict=True)])
+    tolerance = np.minimum(abs(basis[:2]) @ ulps / spacing_mm_per_px, 1e-3)
+    edge_snap = np.where(np.abs(span - np.rint(span)) <= tolerance, span, 0.0)
     return ScanFrame(
         origin,
         basis,
@@ -93,6 +101,7 @@ def estimate_scan_frame(vertices: np.ndarray, spacing_mm_per_px: float) -> ScanF
         lower[2],
         upper[2],
         spacing_mm_per_px,
+        edge_snap,
     )
 
 
@@ -102,7 +111,9 @@ def rasterize_scan(vertices: np.ndarray, frame: ScanFrame) -> ScanGrid:
     for start in range(0, len(vertices), CHUNK_SIZE):
         chunk = vertices[start : start + CHUNK_SIZE]
         u, v, w = project_local(chunk, frame.origin, frame.basis)
-        col, row = grid_coordinates(u, v, frame.u_min, frame.v_max, frame.spacing_mm_per_px)
+        col, row = grid_coordinates(
+            u, v, frame.u_min, frame.v_max, frame.spacing_mm_per_px, frame.edge_snap
+        )
         grid.add(col, row, *project_normals(chunk, frame.basis), w)
     maps, measured, valid, _ = grid.resolve()
     return ScanGrid(

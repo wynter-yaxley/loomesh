@@ -15,7 +15,7 @@ def test_flat_scan_fills_single_hole_without_creating_relief():
     grid = rasterize_scan(vertices, frame)
     assert frame.shape == points.shape and grid.measured_count == points.size - 1
     assert not grid.measured_mask[20, 30] and grid.measured_mask[20, 31]
-    assert grid.filled_count == 1 and grid.valid_mask[20, 30]
+    assert grid.valid_mask.all() and grid.filled_count == 1 and grid.valid_mask[20, 30]
     features = extract_relief_features(grid, spacing_mm_per_px=1, pre_sigma_mm=0.5)
     assert features.inner_mask[20, 30] and not features.inner_mask[0, 0]
     assert not features.response.any()
@@ -23,16 +23,15 @@ def test_flat_scan_fills_single_hole_without_creating_relief():
 
 @pytest.mark.parametrize("dtype", ["f4", "f8"])
 def test_translated_scan_preserves_pixel_centers(dtype):
-    y, x = np.indices((101, 161 if dtype == "f4" else 768))
+    y, x = np.indices((101, 768))
     vertices = np.zeros(x.size, dtype=[(k, dtype) for k in ("x", "y", "z", "nx", "ny", "nz")])
     vertices["nz"] = 1
     image = np.full((110, x.shape[1] + 9, 3), 200, "u1")
     H = np.array([[1.0, 0, 3], [0, 1.0, 3], [0, 0, 1.0]])
-    for offset in (0, 0.013, 55.123456):
+    for offset in (0, 0.2, 0.013, 55.123456):
         vertices["x"], vertices["y"] = x.ravel() * 0.15 + offset, y.ravel() * 0.15 + offset
         f = estimate_scan_frame(vertices, 0.15)
-        if dtype == "f8":
-            assert f.shape == x.shape
+        assert f.shape == x.shape
         col, row = project_grid(vertices, {**vars(f), "mm_per_px": 0.15})
         np.testing.assert_allclose([col, row], [x.ravel(), 100 - y.ravel()], atol=6e-5, rtol=0)
         flow = np.zeros(f.shape, "f4")

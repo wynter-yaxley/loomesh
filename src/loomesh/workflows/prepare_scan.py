@@ -63,6 +63,7 @@ def _save_artifacts(
         v_min=np.float64(frame.v_min),
         v_max=np.float64(frame.v_max),
         mm_per_px=np.float64(frame.spacing_mm_per_px),
+        edge_snap=frame.edge_snap,
         grid_h=np.int32(grid_h),
         grid_w=np.int32(grid_w),
     )

@@ -25,6 +25,7 @@ class ScanAccumulator:
         """Return averages, direct support, closed support and usable normal mask."""
         measured = self.count > 0
         closed = np.asarray(binary_closing(measured, structure=np.ones((5, 5), dtype=bool)), dtype=bool)
+        closed |= measured
         holes = closed & ~measured
         inverse = np.zeros_like(self.count, dtype=np.float64)
         np.divide(1.0, self.count, out=inverse, where=measured)

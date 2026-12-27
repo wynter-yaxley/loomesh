@@ -19,13 +19,13 @@ class ScanNormals:
 
 def resolve_normals(grid: ScanAccumulator) -> ScanNormals:
     """Orient valid normals towards +w for the tangent-space bake only."""
-    components, _, closed, good = grid.resolve()
-    mean_w = float(components[2][good].mean())
+    components, _, _, good = grid.resolve()
+    mean_w = float(components[2][good].mean()) if good.any() else 0.0
     field = np.moveaxis(components, 0, -1)
     if mean_w < 0.0:
         field[good] *= -1
     field[~good] = (0, 0, 1)
-    return ScanNormals(field, closed, mean_w)
+    return ScanNormals(field, good, mean_w)
 
 
 @dataclass(frozen=True)
@@ -49,11 +49,10 @@ def _tangent_frame(grid_normals, shape):
     normal[nl_good] /= nl_len[nl_good]
     normal[~nl_good] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
-    eu_dot_n = normal[..., 0]
-    tangent = np.empty_like(normal)
-    tangent[..., 0] = 1.0 - eu_dot_n * normal[..., 0]
-    tangent[..., 1] = -eu_dot_n * normal[..., 1]
-    tangent[..., 2] = -eu_dot_n * normal[..., 2]
+    # On a height grid the UV derivative along +u has zero v component.
+    tangent = np.zeros_like(normal)
+    tangent[..., 0] = normal[..., 2]
+    tangent[..., 2] = -normal[..., 0]
     tl_len = np.linalg.norm(tangent, axis=-1, keepdims=True)
     tl_good = tl_len[..., 0] > 1e-6
     tangent[tl_good] /= tl_len[tl_good]

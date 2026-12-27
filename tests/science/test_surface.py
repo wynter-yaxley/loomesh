@@ -113,16 +113,20 @@ def test_analytic_cloth_edges_and_interior():
     from loomesh.workflows.aligned_scan import AlignedScan
     from loomesh.workflows.flatten_cloth import _fit_cloth
 
-    for width in (241, 245, 248):
+    for width, phase in ((241, 0), (245, 0), (248, 0), (241, np.pi / 2), (248, 3 * np.pi / 4)):
         y, x = np.indices((201, width))
         vertices = np.zeros(x.size, dtype=[(k, "f8") for k in ("x", "y", "z", "nx", "ny", "nz")])
         vertices["x"] = (x.ravel() - (width - 1) / 2) * 0.15
         vertices["y"] = (y.ravel() - 100) * 0.15
         freq = 2 * np.pi / 50
-        vertices["z"] = 1.7 * np.cos(vertices["x"] * freq)
-        slope = 1.7 * freq * np.sin(vertices["x"] * freq)
+        vertices["z"] = 1.7 * np.cos(vertices["x"] * freq + phase)
+        slope = 1.7 * freq * np.sin(vertices["x"] * freq + phase)
         vertices["nz"] = 1 / np.hypot(slope, 1)
         vertices["nx"] = slope * vertices["nz"]
+        if phase:
+            # Rotate the wave with its normal, keeping the truth in the scan frame.
+            vertices["x"], vertices["y"] = -vertices["y"], vertices["x"].copy()
+            vertices["ny"], vertices["nx"] = vertices["nx"].copy(), 0
         f = estimate_scan_frame(vertices, 0.15)
         grid = rasterize_scan(vertices, f)
         frame = {**vars(f), "mm_per_px": 0.15}
@@ -133,7 +137,8 @@ def test_analytic_cloth_edges_and_interior():
         )
         fit = _fit_cloth(scan, zero, PipelineConfig())
         flat, _ = flatten_vertices(vertices, frame, fit.field)
-        residual = np.abs(flat["z"].reshape(x.shape) - f.origin[2])
+        xyz = np.column_stack([flat[k] for k in "xyz"])
+        residual = np.abs((xyz - f.origin) @ f.basis[2]).reshape(x.shape)
         edge = (x < 12) | (x >= width - 12)
         errors = residual[edge].max(), residual[~edge].max(), np.sqrt(np.mean(residual**2))
         print("cloth width, edge max, interior max, RMS (mm)", width, *errors)

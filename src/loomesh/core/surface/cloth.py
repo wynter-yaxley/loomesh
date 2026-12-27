@@ -93,8 +93,8 @@ def downsample_weighted(arr: np.ndarray, mask: np.ndarray, step: int) -> tuple[n
     H_p, W_p = arr.shape
     gh = (H_p + step - 1) // step
     gw = (W_p + step - 1) // step
-    rr = np.arange(H_p) // step
-    cc = np.arange(W_p) // step
+    rr = np.arange(H_p) * gh // H_p
+    cc = np.arange(W_p) * gw // W_p
     gidx = (rr[:, None] * gw + cc[None, :]).ravel()
     m = mask.ravel()
     tot = np.bincount(gidx, minlength=gh * gw)
@@ -110,12 +110,20 @@ def downsample_weighted(arr: np.ndarray, mask: np.ndarray, step: int) -> tuple[n
 
 def _reconstruct(grid, shape, step, rows):
     h, w = shape
-    x = (np.arange(w, dtype="f4") + 0.5) / step - 0.5
+
+    def coordinates(n, cells):
+        # Distribute a partial cell over the axis and interpolate at actual bin centers.
+        indices = np.arange(n) * cells // n
+        centers = np.bincount(indices, np.arange(n)) / np.bincount(indices)
+        extended = np.r_[centers[0] - step, centers, centers[-1] + step]
+        return np.interp(np.arange(n), extended, np.arange(cells + 2) + 1).astype("f4")
+
+    x, y = coordinates(w, grid.shape[1]), coordinates(h, grid.shape[0])
+    grid = np.pad(grid, 2, mode="reflect", reflect_type="odd")
     surface = np.empty(shape, "f4")
     for start in range(0, h, rows):
         stop = min(start + rows, h)
-        y = (np.arange(start, stop, dtype="f4") + 0.5) / step - 0.5
-        mx, my = np.meshgrid(x, y)
+        mx, my = np.meshgrid(x, y[start:stop])
         surface[start:stop] = cv2.remap(
             grid, mx, my, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE
         )
