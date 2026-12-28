@@ -143,7 +143,7 @@ def test_opposing_lights():
 
 
 def test_virtual_route():
-    s = _stitches([[1, 1], [1, -1], [-1, 0], [2, 0], [-1, -1], [-1, 1], [8, 0], [10, 0]])
+    s = _stitches([[1, 1], [1, -1], [-1.5, 0], [2, 0], [-1, -1], [-1, 1], [8, 0], [10, 0]])
     labels = np.array([0, 1, 1, 2])
     edge = {
         "a": np.array([0, 1]),

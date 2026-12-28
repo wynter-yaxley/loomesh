@@ -93,3 +93,56 @@ def test_conflicting_channels():
     assert result["resolved"] == 0 and result["review"] == 1
     assert c["channel_conflict"][0] and c["upper"][0] == -1
     np.testing.assert_allclose(strokes.xyz[:, 2], 0.45)
+
+
+def test_delivered_geometry(tmp_path):
+    from tools.asset_fixture import crossing_patch
+
+    src, guide = crossing_patch(tmp_path)
+    out = tmp_path / "out"
+    stats = reconstruct(src, out, guide=guide, method="experimental", analysis_only=True)["contacts"]
+    with np.load(out / "contacts.npz") as c, np.load(out / "stitches.npz") as data:
+        xyz = data["xyz_mm"].astype(float)
+        off = data["offsets"]
+        radius = data["radius_mm"]
+
+        def sample(i, t):
+            seg = slice(off[i], off[i + 1])
+            points = xyz[seg]
+            length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points[:, :2], axis=0), axis=1))]
+            return np.array([np.interp(t * length[-1], length, v) for v in (points[:, 2], radius[seg])])
+
+        k = c["accepted"]
+        a, b = c["a"][k], c["b"][k]
+        assert len(a) > 0
+        starts = xyz[off[:-1], :2]
+        vectors = xyz[off[1:] - 1, :2] - starts
+        mat = np.stack([vectors[a], -vectors[b]], axis=2)
+        t = np.linalg.solve(mat, (starts[b] - starts[a])[..., None])[..., 0]
+        za, ra = np.array([sample(i, x) for i, x in zip(a, t[:, 0], strict=True)]).T
+        zb, rb = np.array([sample(i, x) for i, x in zip(b, t[:, 1], strict=True)]).T
+        gap = np.where(c["upper"][k] == a, za - zb, zb - za) - ra - rb
+        np.testing.assert_allclose(c["clearance_after_mm"], gap, atol=1e-9, rtol=0)
+        assert stats["clearance"]["maximum_mm"] == pytest.approx(max(0, -gap.min()))
+        assert stats["clearance"]["total_mm"] == pytest.approx(np.maximum(-gap, 0).sum())
+        assert stats["retained_after"]["maximum_mm"] <= stats["retained_before"]["maximum_mm"] + 1e-5
+
+
+def test_quantized_topology():
+    from loomesh.core.stitches.routing import preview_route
+
+    # After rounding the first intersection touches a tip. The second moves
+    # from the excluded tip neighbourhood to the interior.
+    xy = np.array([[0, 0], [1, 0], [0.968, -1], [0.968, 1], [0, 3], [0.951, 3], [0.949, 2], [0.949, 4]])
+    strokes = Stitches(np.ones(4), np.c_[xy, np.ones(8)], np.ones(8), np.full(4, 2), np.zeros((4, 3)))
+    c = {
+        "a": np.array([0]),
+        "b": np.array([1]),
+        "upper": np.array([0]),
+        "accepted": np.ones(1, bool),
+        "z_shift_mm": np.zeros(4),
+    }
+    route = preview_route(strokes, np.zeros(4, int), c, (0.0, 0.0, 10.0, 10.0))
+    assert route["known"] == 0 and route["unknown"] == 1
+    assert route["removed_contacts"] == route["new_contacts"] == 1
+    assert route["removed_known"] == 1

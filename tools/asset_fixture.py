@@ -9,7 +9,7 @@ from loomesh import ArtifactPaths
 from loomesh.core.assets.gltf import write_glb
 
 
-def stitch_chart(folder):
+def stitch_chart(folder, *, crossed=False):
     """A 19.2 mm patch with horizontal ridges, cloth border and a clipped corner."""
     mesh = _grid(9, True)
     mesh["vertices"] *= 0.12
@@ -23,6 +23,11 @@ def stitch_chart(folder):
     albedo[patch] = np.array([160, 110, 70]) + np.rint(20 * np.sin(1.6 * y[patch, None]))
     normal = np.full_like(albedo, [255, 128, 128])
     normal[patch, 1] = 128 + 40 * np.sin(1.6 * y[patch])
+    if crossed:
+        right = patch & (x >= 64)
+        albedo[right] = np.array([160, 110, 70]) + np.rint(20 * np.sin(1.6 * x[right, None]))
+        normal[right, 1] = 128
+        normal[right, 2] = 128 + 40 * np.sin(1.6 * x[right])
     rough = np.full_like(albedo, [0, 225, 0])
     rough[patch, 1] = 130
     paths = tuple(folder / f"{name}.png" for name in ("color", "rough", "normal"))
@@ -77,3 +82,22 @@ def make_assets(folder):
         }
         meta.write_text(json.dumps(settings), encoding="utf8")
     return ap
+
+
+def crossing_patch(folder):
+    """Two perpendicular textured regions with an explicit fold boundary."""
+    from loomesh.core.stitches.chart import read_chart
+
+    source = stitch_chart(folder, crossed=True)
+    chart = read_chart(source)
+    y, x = np.indices(chart.valid.shape) - int(chart.origin[0])
+    labels = np.where((abs(x) < 46) & (abs(y) < 34), np.where(x >= 0, 2, 1), 0).astype("u1")
+    guide = folder / "guide.npz"
+    np.savez(
+        guide,
+        source_sha256=chart.sha256,
+        labels=labels,
+        families=np.array([0, 4, 3], "u1"),
+        angles=(x >= 0) * np.pi / 2,
+    )
+    return source, guide

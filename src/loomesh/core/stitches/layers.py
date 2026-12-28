@@ -114,7 +114,7 @@ def _adjust(c, sign, extra, dz, radius, bounds, previous, retained):
     movement = np.zeros(len(bounds))
     # Remove unsupported proposals together. The last pass falls back to fixed edges only.
     for attempt in range(3):
-        movement.fill(0)
+        movement[:] = np.clip(0.0, bounds[:, 0], bounds[:, 1])
         used = retained | extra
         if not used.any():
             break
@@ -155,6 +155,7 @@ def refine_layers(stitches: Stitches, chart: Chart, contacts: dict) -> dict:
         photo_vote=photo,
         normal_vote=normal,
         baseline_accepted=fixed,
+        baseline_dz_mm=np.where(fixed, dz, 0.0),
         baseline_upper=c["upper"],
         review=review,
         added=extra,

@@ -120,12 +120,51 @@ def contact_geometry(
     sid = np.repeat(np.arange(len(lo)), lengths)
     param = np.sum((p - p[lo[sid]]) * unit[sid], axis=1) / np.sum(unit**2, axis=1)[sid]
 
-    def getradius(index, t):
-        return np.interp(index * 2 + t, sid * 2 + param, widths)
+    distance = sid * 2 + param
 
-    z = xyz[lo, 2]
-    rise = xyz[hi, 2] - z
-    return z[a] + ta * rise[a] - z[b] - tb * rise[b], getradius(a, ta) + getradius(b, tb), sid
+    def at(values, index, t):
+        return np.interp(index * 2 + t, distance, values)
+
+    z = xyz[:, 2]
+    return at(z, a, ta) - at(z, b, tb), at(widths, a, ta) + at(widths, b, tb), sid
+
+
+def _clearance(gaps):
+    deficit = np.maximum(0.0, -gaps)
+    return {
+        "count": len(gaps),
+        "short": int((gaps < 0).sum()),
+        "near_zero": int((abs(gaps) <= 1e-6).sum()),
+        "total_mm": float(deficit.sum()),
+        "p95_mm": float(np.percentile(deficit, 95)) if len(deficit) else 0.0,
+        "maximum_mm": float(deficit.max(initial=0.0)),
+    }
+
+
+def measure_delivery(strokes: Stitches, c: dict, report: dict) -> None:
+    """Measure the saved piecewise-linear spans. XY was frozen at file precision before detection."""
+    a, b = c["a"], c["b"]
+    dz, radius, _ = contact_geometry(strokes, a, b, c["ta"], c["tb"])
+    keep = c["accepted"]
+    final = np.where(c["upper"] == a, dz, -dz)[keep]
+    gap = final - radius[keep]
+    c.update(final_dz_mm=final, clearance_after_mm=gap)
+    report.update(
+        predicted_order_met_after=int((final > 0).sum()),
+        full_clearance_after=int((gap >= 0).sum()),
+        clearance=_clearance(gap),
+    )
+    if "baseline_accepted" in c:
+        fixed = c["baseline_accepted"]
+        retained = fixed & keep
+        after = np.where(c["baseline_upper"] == a, dz, -dz)
+        report.update(
+            fixed_order_after=int((after[fixed] > 0).sum()),
+            fixed_clearance_after=int((after[fixed] >= radius[fixed]).sum()),
+            retained_before=_clearance((c["baseline_dz_mm"] - radius)[retained]),
+            retained_after=_clearance((after - radius)[retained]),
+            added_clearance=_clearance((np.where(c["upper"] == a, dz, -dz) - radius)[c["added"]]),
+        )
 
 
 def directions(stitches: Stitches) -> np.ndarray:
@@ -150,7 +189,7 @@ def resolve(
         -PITCH,
     ] + chart.origin
     px, py = np.rint(centre).astype(int).T
-    valid = interior_support(chart.valid)[py, px]
+    valid = interior_support(chart.valid)[py, px] if owner is not None else np.ones(len(a), bool)
     cues = _evidence(chart.bgr, chart.slopes, chart.height)
     raw = np.where(
         valid, _support(centre, axis[a], bgr[a], cues) - _support(centre, axis[b], bgr[b], cues), 0.0

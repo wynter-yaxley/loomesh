@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from .crossings import intersections
 from .model import Stitches
 
 Window = tuple[float, float, float, float]
@@ -42,15 +43,25 @@ def _sequence(points, colors, edges, greedy):
     return travel + changes * _COLOR_PENALTY, order, {"travel_mm": travel, "color_changes": changes}
 
 
-def _local_edges(indices, c):
+def _local_edges(indices, c, rounded):
     lookup = np.full(len(c["z_shift_mm"]), -1, int)
     lookup[indices] = np.arange(len(indices))
     a, b = lookup[c["a"]], lookup[c["b"]]
     inside = (a >= 0) & (b >= 0)
-    use = inside & c["accepted"]
+    # Retain the same pair identities and angle/tip criteria as the geometric fit.
+    i, j, _, _ = intersections(rounded[:, 0], rounded[:, 1])
+    current = i * len(indices) + j
+    previous = a * len(indices) + b
+    survives = inside & np.isin(previous, current)
+    use = survives & c["accepted"]
     upper = c["upper"] == c["a"]
     edges = np.column_stack((np.where(upper, b, a), np.where(upper, a, b)))[use]
-    return edges, int((inside & ~use).sum())
+    return edges, {
+        "unknown": int(len(i) - len(np.unique(previous[use]))),
+        "removed_contacts": int((inside & ~survives).sum()),
+        "removed_known": int((inside & ~survives & c["accepted"]).sum()),
+        "new_contacts": int((~np.isin(current, previous[inside])).sum()),
+    }
 
 
 def preview_route(stitches: Stitches, colors: np.ndarray, contacts: dict, window: Window) -> dict:
@@ -69,7 +80,7 @@ def preview_route(stitches: Stitches, colors: np.ndarray, contacts: dict, window
     rounded = ticks * _STEP
     if (abs(rounded) > half + 1e-9).any() or (ticks[:, 0] == ticks[:, 1]).all(1).any():
         raise ValueError("Preview quantization crosses the window or collapses a span")
-    edges, unknown = _local_edges(indices, contacts)
+    edges, changes = _local_edges(indices, contacts, rounded)
     baseline = _sequence(rounded, colors[indices], edges, False)
     candidate = _sequence(rounded, colors[indices], edges, True)
     _, order, metrics = min((candidate, baseline), key=lambda result: result[0])
@@ -79,7 +90,7 @@ def preview_route(stitches: Stitches, colors: np.ndarray, contacts: dict, window
         "step_mm": _STEP,
         "color_penalty_mm": _COLOR_PENALTY,
         "known": len(edges),
-        "unknown": unknown,
+        **changes,
         "baseline": baseline[2],
         "planned": metrics,
         "segments": [

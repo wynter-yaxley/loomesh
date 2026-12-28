@@ -13,7 +13,7 @@ from scipy.spatial import KDTree
 from loomesh.core.files import digest
 from loomesh.core.stitches.boundaries import boundary_owner, split_regions
 from loomesh.core.stitches.bundles import visible_bundles
-from loomesh.core.stitches.crossings import resolve
+from loomesh.core.stitches.crossings import measure_delivery, resolve
 from loomesh.core.stitches.layers import refine_layers
 from loomesh.core.stitches.model import PITCH
 from loomesh.core.stitches.orientation import orientation
@@ -71,6 +71,10 @@ def _analyze(
         )
         evidence["profile_samples"] = len(profiles.xy)
     stitches = trace(field, profiles)
+    if profiles is not None:
+        # Freeze the only coordinates affecting the intersection set before fitting Z.
+        stitches.xyz[:, :2] = stitches.xyz[:, :2].astype("f4")
+        stitches.widths = stitches.widths.astype("f4").astype(float)
     contacts, order = resolve(stitches, chart, hints, field.owner)
     ids, colors = _palette(stitches.bgr, hints.palette)
     support = None
@@ -82,7 +86,13 @@ def _analyze(
                 folder, options or StudyOptions(), stitches, ids, contacts, bundles
             )
         support = _match_profiles(stitches, chart, profiles, field, contacts, evidence)
-    _save(folder, chart, hints, stitches, ids, colors, contacts, support)
+    _save(folder, chart, hints, stitches, ids, colors, support)
+    if profiles is not None:
+        with np.load(folder / "stitches.npz") as data:
+            stitches.xyz = data["xyz_mm"].astype(float)
+            stitches.widths = data["radius_mm"].astype(float)
+        measure_delivery(stitches, contacts, order)
+    np.savez_compressed(folder / "contacts.npz", **contacts)
     revisions = {
         "classic": "straight-stitches-v1",
         "evidence": "evidence-stitches-v3",
@@ -158,8 +168,7 @@ def _support_class(stitches, xy, field, profiles, index, contacts, evidence):
     return level
 
 
-def _save(folder, chart, hints, stitches, ids, colors, contacts, support):
-    np.savez_compressed(folder / "contacts.npz", **contacts)
+def _save(folder, chart, hints, stitches, ids, colors, support):
     np.savez_compressed(
         folder / "regions.npz",
         source_sha256=chart.sha256,
