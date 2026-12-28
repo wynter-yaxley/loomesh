@@ -16,19 +16,19 @@ def _sequence(points, colors, edges, greedy):
     successors = [[] for _ in points]
     for lo, hi in edges:
         successors[lo].append(hi)
-    ready = set(np.flatnonzero(remaining == 0).tolist())
+    ready = remaining == 0
     cursor = np.zeros(2)
     color = -1
     travel = 0.0
     changes = 0
     order = []
-    while ready:
-        candidates = np.array(sorted(ready) if greedy else [min(ready)])
+    while ready.any():
+        candidates = np.flatnonzero(ready) if greedy else np.array([ready.argmax()])
         distance = np.linalg.norm(points[candidates] - cursor, axis=2)
         cost = distance + _COLOR_PENALTY * (colors[candidates, None] != color)
         row, side = divmod(int(cost.argmin()), 2) if greedy else (0, 0)
         i = int(candidates[row])
-        ready.remove(i)
+        ready[i] = False
         travel += float(distance[row, side])
         changes += int(color >= 0 and color != colors[i])
         color = colors[i]
@@ -37,7 +37,7 @@ def _sequence(points, colors, edges, greedy):
         for j in successors[i]:
             remaining[j] -= 1
             if not remaining[j]:
-                ready.add(j)
+                ready[j] = True
     if len(order) != len(points):
         raise ValueError("Cyclic local crossing order. No complete preview is possible")
     return travel + changes * _COLOR_PENALTY, order, {"travel_mm": travel, "color_changes": changes}

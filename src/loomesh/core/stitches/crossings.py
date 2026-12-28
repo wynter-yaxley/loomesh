@@ -22,7 +22,10 @@ def intersections(start: np.ndarray, end: np.ndarray) -> tuple[np.ndarray, ...]:
     points = start[sid] + t[:, None] * v[sid]
     sample_pairs = KDTree(points).query_pairs(1.20001, output_type="ndarray")
     first, second = sid[sample_pairs].T
-    codes = np.unique(first[first != second] * len(v) + second[first != second])
+    del sample_pairs, points
+    distinct = first != second
+    codes = np.unique(first[distinct] * len(v) + second[distinct])
+    del first, second, distinct
     a, b = np.divmod(codes, len(v))
 
     def cross(x, y):

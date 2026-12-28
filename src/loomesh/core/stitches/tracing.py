@@ -185,17 +185,22 @@ def _open_sites(footprint, group, budget, rng, priority=None):
     """Pick remaining holes, including narrow strips between texture pixel centers."""
     # At 3x there are only a few relevant offsets per strand. Compute the
     # local margin with small circular max filters, in subpixel units.
+    # Only a 3-pixel filter plus a 1-pixel sampling halo can reach a site.
+    y, x = np.nonzero(group)
+    x0, y0 = 3 * x.min() - 4, 3 * y.min() - 4
+    footprint = footprint[y0 : 3 * y.max() + 5, x0 : 3 * x.max() + 5]
     margin = footprint.copy()
+    neighbor = np.empty_like(margin)
     for square in [1, 2, 4, 5, 8, 9, 10]:
         sz = int(np.sqrt(square))
         row, col = np.ogrid[-sz : sz + 1, -sz : sz + 1]
         kernel = np.asarray(row * row + col * col <= square, dtype="u1")
-        neighbor = cv2.dilate(footprint, kernel)
-        np.maximum(margin, neighbor - np.float32(np.sqrt(square)), out=margin)
+        cv2.dilate(footprint, kernel, dst=neighbor)
+        neighbor -= np.float32(np.sqrt(square))
+        np.maximum(margin, neighbor, out=margin)
     # One local candidate per analysis pixel, placed at its most exposed site.
-    y, x = np.where(group > 0)
     delta = np.array([(a, b) for a in range(-1, 2) for b in range(-1, 2)])
-    samples = margin[3 * y[:, None] + delta[:, 1], 3 * x[:, None] + delta[:, 0]]
+    samples = margin[3 * y[:, None] - y0 + delta[:, 1], 3 * x[:, None] - x0 + delta[:, 0]]
     choose = (samples + rng.uniform(-0.04, 0.04, samples.shape)).argmin(1)
     worst = samples[np.arange(len(y)), choose]
     scores = np.clip(0.46 - worst, 0, 2.5) ** 1.6
