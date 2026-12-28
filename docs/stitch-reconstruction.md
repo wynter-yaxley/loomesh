@@ -105,7 +105,7 @@ report = reconstruct(Path("flat.glb"), Path("detail"), method="experimental",
 | 文件 | 如何解释 |
 |---|---|
 | `bundles.npz` | 从横截面峰沿无向轴向两侧各追踪最多 6 mm，合并同区重叠线段。`xy_mm` 是两端在模型平面的坐标，`observed` 逐端表示是否观测到持续的信号衰减。缺测和超出窗口保留为截断。`profile_index` 指向原始剖面，另有 `group`、`contrast` 和 `arrangement`。0、1、2、3 分别表示证据不足、近似齐平、错位、混合。亮脊终止不证明针孔位置，邻域描述不能用作针法真值。纯 PLY 返回空的照片线束数组。 |
-| `contacts.npz` | 在固定候选上保留 `baseline_accepted` 和 `baseline_upper`。比较照片梯度和表面坡度，`photo_vote`、`normal_vote` 为正时倾向 a 在上。缺一通道时不追加判断。稀疏线性规划仅调整整针 Z。`review` 表示与基线分歧，基线的几何对照仍保留。被拒绝的追加假设记为 `rejected`，采纳的记为 `added`。分歧和拒判均不进入最终 `accepted`。`provisional_dz_mm` 为新求解前的 R2 高差，按最终判断方向及接受集合排列。报告的 `fixed_*` 仅比较原有判断集合。 |
+| `contacts.npz` | 在固定候选上保留 `baseline_accepted` 和 `baseline_upper`。比较照片梯度和表面坡度，`photo_vote`、`normal_vote` 为正时倾向 a 在上。缺一通道时不追加判断。稀疏线性规划仅调整整针 Z。`channel_conflict` 标记两通道强反向。已有判断遇强反向或一致的反证即进入 `review`，退出求解，原基线仅用于比较。`retained` 是撤销后的原有判断数。保留集比较已经满足的顺序、净空与最坏缺口，未判处不施加约束。被拒绝的追加假设记为 `rejected`，采纳的记为 `added`。分歧和拒判均不进入最终 `accepted`。`provisional_dz_mm` 为新求解前的 R2 高差，按最终判断方向及接受集合排列。报告的 `fixed_*` 仅比较原有判断集合。 |
 | `light_axes.npz` | 可选。四张同尺寸、同曝光、已对齐的 8 位 sRGB 图，光源依次位于画面右、上、左、下。转线性亮度后对相反光位归一化差分。按输入图像自身的行列输出 `axis2` 和 `strength`，零方向表示未知。结果与模型坐标没有隐式映射。报告按顺序绑定输入摘要。 |
 | `preview_path.json` | 可选。窗口为模型坐标系的中心 X、Y、宽、高，单位 mm，Y 向上。只取两端都在窗口内的针。按已知下层优先，在相同的候选集合上比较索引基线和贪心路径，代价为空移长度加每次换色 6 mm 的假设代价。每段的 `xy_ticks` 相对于窗口中心，虚拟步长 0.1 mm。空窗、已判次序成环、量化后越界或两端重合会拒绝。未知交叉和窗外约束不参与排程。局部预览不包含背线、锁针、设备命令或试绣结论。 |
 

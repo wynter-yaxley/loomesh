@@ -5,12 +5,12 @@ import numpy as np
 from scipy import sparse
 from scipy.optimize import linprog
 
-from .crossings import _contact_radii
-from .model import Chart, Stitches
+from .crossings import contact_geometry, directions
+from .model import CLOTH_GAP, MAX_SHIFT, MIN_ORDER, Chart, Stitches
 from .orientation import gaussian
 
 # Allow for float32 rounding on export to millimetres and local Blender coordinates.
-_LIMIT = 0.14 - 1e-6
+_LIMIT = MAX_SHIFT - 1e-6
 
 
 def _axis(x, y, weight):
@@ -59,15 +59,20 @@ def _votes(chart, vector, c):
 
 
 def _decide(photo, normal, c):
-    agree = (photo * normal > 0) & (abs(photo) > 0.24) & (abs(normal) > 0.18)
-    agree &= (photo * c["region_bonus"] >= 0) & (photo * c["boundary_vote"] >= 0) & ~c["conflict"]
+    strong = (abs(photo) > 0.24) & (abs(normal) > 0.18) & c["supported"]
+    conflict = strong & (photo * normal < 0)
+    c["channel_conflict"] = conflict
+    consensus = strong & ~conflict
     old = np.where(c["upper"] == c["a"], 1, -1)
-    review = c["accepted"] & agree & (old * photo < 0)
+    review = c["accepted"] & (conflict | (consensus & (old * photo < 0)))
+    agree = (
+        consensus & (photo * c["region_bonus"] >= 0) & (photo * c["boundary_vote"] >= 0) & ~c["conflict"]
+    )
     extra = ~c["accepted"] & agree & (photo * c["support_difference"] >= 0)
     return np.where(extra, np.sign(photo), old).astype("i1"), extra, review
 
 
-def _solve(edges, delta, radius, baseline, bounds):
+def _solve(edges, delta, radius, baseline, bounds, previous):
     """Penalize order violations before thickness deficits, then total movement."""
     upper, lower = edges
     n, m = len(bounds), len(delta)
@@ -77,8 +82,10 @@ def _solve(edges, delta, radius, baseline, bounds):
     eye = sparse.eye(n)
     slack = sparse.eye(m)
     gap = delta - radius
-    clear = baseline & (gap >= 0)
-    ordered = baseline & (delta > 0)
+    # Retain satisfied relations and cap worst penetration on the same retained set.
+    worst = np.minimum(previous[baseline] - radius[baseline], 0).min(initial=0)
+    floor = np.where(previous >= radius, radius, radius + worst)
+    floor = np.where(previous > 0, np.maximum(floor, np.minimum(previous, MIN_ORDER / 2)), floor)
     # Variables: signed displacement, absolute displacement, order and clearance slacks.
     matrix = sparse.bmat(
         [
@@ -86,14 +93,11 @@ def _solve(edges, delta, radius, baseline, bounds):
             [incidence, None, None, -slack],
             [eye, -eye, None, None],
             [-eye, -eye, None, None],
-            [incidence[clear], None, None, None],
-            [incidence[ordered], None, None, None],
+            [incidence[baseline], None, None, None],
         ],
         format="csr",
     )
-    rhs = np.concatenate(
-        (delta - 0.006, gap - 0.0005, np.zeros(2 * n), gap[clear], np.maximum(delta[ordered] - 0.003, 0))
-    )
+    rhs = np.concatenate((delta - MIN_ORDER, gap - 0.0005, np.zeros(2 * n), (delta - floor)[baseline]))
     cost = np.concatenate(
         (np.zeros(n), np.full(n, 0.04), np.where(baseline, 10000.0, 10.0), np.where(baseline, 1.0, 0.15))
     )
@@ -104,21 +108,21 @@ def _solve(edges, delta, radius, baseline, bounds):
     return result.x[:n]
 
 
-def _adjust(c, sign, extra, dz, radius, bounds):
+def _adjust(c, sign, extra, dz, radius, bounds, previous, retained):
     a, b = c["a"], c["b"]
     first, second = np.where(sign > 0, a, b), np.where(sign > 0, b, a)
     movement = np.zeros(len(bounds))
     # Remove unsupported proposals together. The last pass falls back to fixed edges only.
     for attempt in range(3):
         movement.fill(0)
-        used = c["accepted"] | extra
+        used = retained | extra
         if not used.any():
             break
         active, idx = np.unique(np.concatenate((first[used], second[used])), return_inverse=True)
         movement[active] = _solve(
-            np.split(idx, 2), dz[used], radius[used], c["accepted"][used], bounds[active]
+            np.split(idx, 2), dz[used], radius[used], retained[used], bounds[active], previous[used]
         )
-        fail = extra & (dz + movement[first] - movement[second] < 0.0059)
+        fail = extra & (dz + movement[first] - movement[second] < MIN_ORDER - 0.0001)
         if not fail.any():
             break
         extra &= ~fail if attempt == 0 else False
@@ -129,28 +133,24 @@ def refine_layers(stitches: Stitches, chart: Chart, contacts: dict) -> dict:
     """Update R2 geometry and contact arrays together. Preserve fixed candidates for comparison."""
     c = contacts
     off = stitches.offsets
-    start, end = stitches.xyz[off[:-1]], stitches.xyz[off[1:] - 1]
-    vector = (end - start)[:, :2] * [1.0, -1.0]
-    vector /= np.linalg.norm(vector, axis=1, keepdims=True)
-    photo, normal = _votes(chart, vector, c)
+    photo, normal = _votes(chart, directions(stitches), c)
     sign, extra, review = _decide(photo, normal, c)
     proposed = extra.copy()
     a, b, ta, tb = (c[k] for k in ("a", "b", "ta", "tb"))
-    ra, rb, sid = _contact_radii(stitches, a, b, ta, tb)
-    radius = ra + rb
-    z = start[:, 2]
-    slope = end[:, 2] - z
-    dz = sign * (z[a] + ta * slope[a] - z[b] - tb * slope[b])
+    delta, radius, sid = contact_geometry(stitches, a, b, ta, tb)
+    dz = sign * delta
     old_shift = c["z_shift_mm"]
     initial = dz - sign * (old_shift[a] - old_shift[b])
-    floor = 0.004 + np.maximum.reduceat(stitches.widths - stitches.xyz[:, 2], off[:-1])
-    bounds = np.column_stack((np.maximum(-0.14 - old_shift, floor), 0.14 - old_shift))
-    movement = _adjust(c, sign, extra, dz, radius, bounds)
-    total = np.clip(old_shift + movement, -_LIMIT, _LIMIT)
+    fixed = c["accepted"]
+    retained = fixed & ~review
+    # Solve from the original straight strokes. A withdrawn constraint must not
+    # survive as an inherited offset, including on disconnected components.
+    floor = CLOTH_GAP + np.maximum.reduceat(stitches.widths - stitches.xyz[:, 2], off[:-1]) + old_shift
+    bounds = np.column_stack((np.maximum(-MAX_SHIFT, floor), np.full_like(floor, MAX_SHIFT)))
+    total = np.clip(_adjust(c, sign, extra, initial, radius, bounds, dz, retained), -_LIMIT, _LIMIT)
     stitches.xyz[:, 2] += (total - old_shift)[sid]
     after = initial + sign * (total[a] - total[b])
-    fixed = c["accepted"]
-    keep = (fixed & ~review) | extra
+    keep = retained | extra
     c.update(
         photo_vote=photo,
         normal_vote=normal,
@@ -174,6 +174,8 @@ def refine_layers(stitches: Stitches, chart: Chart, contacts: dict) -> dict:
         "added": int(extra.sum()),
         "rejected": int((proposed & ~extra).sum()),
         "review": int(review.sum()),
+        "channel_conflicts": int(c["channel_conflict"].sum()),
+        "retained": int(retained.sum()),
         "fixed_count": int(fixed.sum()),
         "fixed_order_before": int((dz[fixed] > 0).sum()),
         "fixed_order_after": int((after[fixed] > 0).sum()),

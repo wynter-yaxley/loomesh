@@ -114,7 +114,8 @@ def test_layer_evidence():
         assert stats["rejected"] == int(case == "infeasible")
         assert stats["review"] == int(case == "review")
         if case == "review":
-            assert stats["fixed_count"] == stats["fixed_order_after"] == 1
+            assert stats["fixed_count"] == 1 and stats["fixed_order_after"] == 0
+            np.testing.assert_array_equal(c["z_shift_mm"], 0)
     # The initial height cannot clear the cloth within the allowed translation.
     s, chart, c = _crossing()
     c["accepted"][:] = True

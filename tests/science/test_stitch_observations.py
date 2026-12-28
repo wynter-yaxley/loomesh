@@ -77,3 +77,19 @@ def test_observation_support(tmp_path):
             ends = data["offsets"]
             v = data["xyz_mm"][ends[1:] - 1] - data["xyz_mm"][ends[:-1]]
             assert np.median(abs(np.arctan2(v[:, 1], v[:, 0]))) < np.deg2rad(5)
+
+
+def test_conflicting_channels():
+    from loomesh.core.stitches.layers import refine_layers
+
+    chart = _stripes(0.6)
+    chart.height_pitch_mm = 0.15
+    y, x = np.indices(chart.valid.shape) - chart.origin[0]
+    chart.bgr[:] = (128 + 80 * np.sin(y * 1.3))[..., None]
+    chart.slopes[:, :, 0] = 0.35 * np.sin(x * 1.3)
+    strokes, c = _cross(chart)
+    assert c["accepted"][0]
+    result = refine_layers(strokes, chart, c)
+    assert result["resolved"] == 0 and result["review"] == 1
+    assert c["channel_conflict"][0] and c["upper"][0] == -1
+    np.testing.assert_allclose(strokes.xyz[:, 2], 0.45)

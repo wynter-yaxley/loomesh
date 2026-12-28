@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from .model import MAX_SHIFT
+
 
 def local_order(
     raw: np.ndarray, prior: np.ndarray, raised: np.ndarray
@@ -41,7 +43,7 @@ def polish(
             break
         # Reserve half the slack for each end of all competing order constraints.
         slack = np.maximum(0, (dz + current[first] - current[second] - 0.002) * 0.5)
-        ceiling = np.full_like(current, 0.14)
+        ceiling = np.full_like(current, MAX_SHIFT)
         lower = floor.copy()
         np.minimum.at(ceiling, second, current[second] + slack)
         np.maximum.at(lower, first, current[first] - slack)

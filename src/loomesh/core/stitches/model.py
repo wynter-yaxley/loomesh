@@ -5,6 +5,9 @@ from dataclasses import dataclass
 import numpy as np
 
 PITCH = 0.15
+MAX_SHIFT = 0.14
+MIN_ORDER = 0.006
+CLOTH_GAP = 0.004
 RADIUS_SCALE = 1.12
 # Region IDs identify editable objects. Regions of one family share a tracing surface.
 NARROW, ACCENT, FOLD, BODY = 1, 2, 3, 4
