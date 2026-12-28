@@ -1030,6 +1030,66 @@
       "acceptance": "显式实验、独立数组、摘要、默认行为与失败清理"
     },
     {
+      "milestone": "R2.1",
+      "suite": "science",
+      "id": "STITCH-17",
+      "gates": {
+        "core": "tests/science/test_stitch_observations.py::test_antialias"
+      },
+      "fixture": "两种不同间距的原始条纹",
+      "acceptance": "抑制混叠，保留可分辨间距"
+    },
+    {
+      "milestone": "R2.1",
+      "suite": "science",
+      "id": "STITCH-18",
+      "gates": {
+        "core": "tests/science/test_stitch_observations.py::test_observation_support"
+      },
+      "fixture": "无效区污染、均色图、已知平行纹",
+      "acceptance": "缺测拒判，分列补全与观测，检查针向与亮脊"
+    },
+    {
+      "milestone": "R2.1",
+      "suite": "science",
+      "id": "STITCH-19",
+      "gates": {
+        "core": "tests/science/test_stitch_observations.py::test_conflicting_channels"
+      },
+      "fixture": "照片与坡度强反向的已判交叉",
+      "acceptance": "撤销判断及相应整针升降"
+    },
+    {
+      "milestone": "R2.1",
+      "suite": "science",
+      "id": "STITCH-20",
+      "gates": {
+        "core": "tests/science/test_stitch_observations.py::test_delivered_geometry"
+      },
+      "fixture": "正交纹理与翻折边界",
+      "acceptance": "用落盘坐标独立重求交点和净空，核对最坏不足"
+    },
+    {
+      "milestone": "R2.1",
+      "suite": "science",
+      "id": "STITCH-21",
+      "gates": {
+        "core": "tests/science/test_stitch_observations.py::test_quantized_topology"
+      },
+      "fixture": "量化后消失和新增的交叉",
+      "acceptance": "仅保留仍然相交的约束，新增未知"
+    },
+    {
+      "milestone": "R2.1",
+      "suite": "bench",
+      "id": "PERF-05",
+      "gates": {
+        "bench": "tests/bench/test_stitches.py::test_stitch_resources"
+      },
+      "fixture": "两种尺寸的合成条纹与实验入口",
+      "acceptance": "核对资源、规模增长、方向、支撑和净空"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",

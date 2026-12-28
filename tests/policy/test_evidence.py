@@ -11,8 +11,9 @@ def test_catalog_uses_explicit_gates():
     cases = json.loads((ROOT / "docs/test-catalog.json").read_bytes())["cases"]
     cases[0]["milestone"] = "future"
     assert _catalog(cases)["core"] == required_cases()
-    with pytest.raises(ValueError, match="missing active"):
-        _catalog([case for case in cases if case["id"] != "STITCH-16"])
+    for missing in ("STITCH-16", "STITCH-21", "PERF-05"):
+        with pytest.raises(ValueError, match="missing active"):
+            _catalog([case for case in cases if case["id"] != missing])
     cases[0]["gates"] = {"bench": cases[0]["gates"]["core"]}
     with pytest.raises(ValueError, match="gate"):
         _catalog(cases)
@@ -121,7 +122,7 @@ def test_required_m4_suites(tmp_path):
         for k, v in jobs.items()
     ]
     for group, identifiers in (
-        ("bench", {"PERF-02", "PERF-03", "BENCH-06"}),
+        ("bench", {"PERF-02", "PERF-03", "PERF-05", "BENCH-06"}),
         ("blender", {"GLB-01", "GLB-02", "WEB-01", "PLY-RENDER-01", "STITCH-06"}),
     ):
         cases = required_cases(group)
@@ -156,7 +157,7 @@ def test_m5_and_benchmarks_require_all_evidence(tmp_path):
             "core",
             ("PBR-01", "PBR-02", "WEB-01", "BENCH-01", "BENCH-02", "BENCH-03", "BENCH-04", "BENCH-05"),
         ),
-        ("bench", ("BENCH-06",)),
+        ("bench", ("BENCH-06", "PERF-05")),
         ("blender", ("WEB-01", "STITCH-06")),
     ]:
         cases = required_cases(group)

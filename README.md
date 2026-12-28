@@ -119,6 +119,8 @@ Open `study/stitches.blend` to edit individual straight splines. The source mesh
 
 `--method classic` (default) expects a single regular metric UV chart and embedded LooMesh textures. `--method evidence` adds local bundle profiles, boundary ownership, density-guided placement and per-stitch contact lists. It also accepts a rectified PNG with known scale (`--mm-per-pixel`), a millimetre PLY with normals or a completed flattened artifact directory. Only GLB embeds a reference mesh. In Python, pass `method="evidence"` and, for PNG only, `mm_per_pixel`. Stitch endpoints, widths and crossing orders are hypotheses. See the [input contract](docs/stitch-reconstruction.md) and [references](docs/references.md).
 
+The evidence and experimental methods separate generated fills, direction-supported strokes and profile-supported strokes in Blender and in the saved arrays. These labels indicate local evidence. All needle holes remain inferred.
+
 Choose `--method experimental` for visible ridge spans, local arrangement descriptors and constrained layer refinement. Use `--light-frames RIGHT TOP LEFT BOTTOM` with four registered sRGB images to estimate independent texture axes. Use `--preview-window X Y WIDTH HEIGHT` for a simulated path in a small window centered at X, Y in model millimetres. Neither option changes the fitted stitches. Visible ends may be occlusions. The preview cannot drive a machine. See [study outputs and Python options](docs/stitch-reconstruction.md#experimental).
 
 ## Reproducible runs

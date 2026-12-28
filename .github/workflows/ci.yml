@@ -116,6 +116,9 @@ jobs:
           report=$(find "$RUNNER_TEMP/loomesh-scale" -type f -name scale.json)
           test -s "$report"
           cat "$report"
+          stitches=$(find "$RUNNER_TEMP/loomesh-scale" -type f -name stitch-scale.json)
+          test -s "$stitches"
+          cat "$stitches" | tee -a "$GITHUB_STEP_SUMMARY"
           python tools/quality.py suite ${{ github.sha }} bench
       - uses: actions/upload-artifact@v6
         with:

@@ -119,6 +119,8 @@ loomesh reconstruct rectified.png --method evidence --mm-per-pixel 0.1 --analysi
 
 默认的 `--method classic` 要求单张规则公制 UV 网格和内嵌 LooMesh 贴图。`--method evidence` 增加线束横截面分析、边界归属、密度排针和逐针交叉索引，也接受带尺度的正射 PNG（`--mm-per-pixel`）、有法线的毫米制 PLY 或已完成展平的作品目录。仅 GLB 内嵌参考网格。Python 使用 `method="evidence"`，只有 PNG 需要 `mm_per_pixel`。针脚端点、粗细与交叠次序均为推断。详见[输入约定](docs/stitch-reconstruction.md)和[参考文献](docs/references.md)。
 
+两种研究方法在 Blender 和数组中区分覆盖补全、方向支持与剖面支持。等级表示局部证据，完整针迹和针孔均为推断。
+
 显式选择 `--method experimental` 可追踪可见亮脊、描述邻域排列并优化整针高度。可选 `--light-frames RIGHT TOP LEFT BOTTOM` 按右、上、左、下的顺序提供四张已对齐的 sRGB 图，独立估计纹理方向。`--preview-window X Y WIDTH HEIGHT` 在以 X、Y 为中心的局部窗口中模拟走线，单位为模型毫米。两项均不改变重建几何。可见终止点也可能来自遮挡，预览不能直接上机。详见[实验输出与 Python 参数](docs/stitch-reconstruction.md#experimental)。
 
 ## 复现与科研展平

@@ -111,4 +111,4 @@ report = reconstruct(Path("flat.glb"), Path("detail"), method="experimental",
 
 实验 Blender 文件另有默认关闭的 `Experimental observations` 和 `Simulated side lights` 集合。标注高度仅便于查看。模拟单灯时关闭原棚灯的渲染，启用灯组并逐次只打开一个灯。固定曝光和机位，按上述顺序保存四张图再传入光位分析。模拟图只能诊断算法，无法验证真实丝线反射。
 
-[合成验收](testing.md) 覆盖 STITCH-01 至 STITCH-16。实验产物不参与原扫描缓存，不可用作科研测量真值。
+[合成验收](testing.md) 覆盖 STITCH-01 至 STITCH-21 与 PERF-05。实验产物不参与原扫描缓存，不可用作科研测量真值。
