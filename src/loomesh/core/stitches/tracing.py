@@ -5,6 +5,7 @@ import numpy as np
 
 from .model import ACCENT, BODY, FOLD, NARROW, PITCH, RADIUS_SCALE, Field, Stitches
 from .orientation import distance, ramp
+from .ridges import Ridges
 
 
 def _sample(arr, xy):
@@ -62,6 +63,10 @@ def _straight_paths(seeds, data: Field, length, rng) -> tuple[np.ndarray, np.nda
             covered += under
             under &= covered <= overlap
             active &= ((source == target) & (covered == 0)) | under
+            if data.owner is not None:
+                # A raised region stops at its own boundary. The lower one may tuck under.
+                crossing = data.labels[y, x] != data.labels[iy, ix]
+                active &= ~(crossing & ~under & (data.owner[y, x] == data.labels[iy, ix]))
             now = edge[y, x]
             finish = (now < before) & (now <= 4)
             active &= (k <= lengths) | under | finish | approach
@@ -108,11 +113,14 @@ def _support_line(z, xy, position, path, count, ids, layer, rng):
     return out + np.maximum(0.12 - np.minimum.reduceat(out, offsets[:-1]), 0)[path]
 
 
-def _lay(data, seeds, lengths, layer, rng):
+def _lay(data, seeds, lengths, layer, rng, width_scale=None):
     axis, nl, nr = _straight_paths(seeds, data, lengths, rng)
     ix, iy = np.rint(seeds).astype(int).T
     ids = data.family[iy, ix]
     keep = nl + nr >= np.where((ids == ACCENT) | (ids == NARROW), 3, 5)
+    if data.owner is not None and layer < 3:
+        # Save short broad-surface spans for gaps that survived the long passes.
+        keep &= (ids == ACCENT) | (ids == NARROW) | (nl + nr >= 7)
     if not keep.any():
         return None
     labels = data.labels[iy, ix][keep]
@@ -138,6 +146,8 @@ def _lay(data, seeds, lengths, layer, rng):
     accent = ids[path] == ACCENT
     hidden = ((observed == FOLD) & ~folded) | ((observed == ACCENT) & ~accent)
     radius = 0.084 * np.clip(rng.lognormal(0, 0.215, len(ids)), 0.66, 1.54)
+    if width_scale is not None:
+        radius *= width_scale[iy[keep], ix[keep]]
     radius *= np.where(ids == ACCENT, 0.87, np.where(ids == NARROW, 1.07, 1.0))
     phase = rng.uniform(0, 2 * np.pi, len(ids))[path]
     swell = 1 + 0.055 * np.sin(2 * np.pi * p + phase) + 0.015 * np.sin(5 * np.pi * p + 2 * phase)
@@ -171,7 +181,7 @@ def _deposit(footprint, xy, count, widths):
         np.maximum.at(footprint, (y, x), radius)
 
 
-def _open_sites(footprint, group, budget, rng):
+def _open_sites(footprint, group, budget, rng, priority=None):
     """Pick remaining holes, including narrow strips between texture pixel centers."""
     # At 3x there are only a few relevant offsets per strand. Compute the
     # local margin with small circular max filters, in subpixel units.
@@ -191,6 +201,8 @@ def _open_sites(footprint, group, budget, rng):
     scores = np.clip(0.46 - worst, 0, 2.5) ** 1.6
     # Prioritize enclosed gaps over missing coverage on the outside of the mask.
     scores[distance(group > 0)[y, x] <= 2] *= 0.25
+    if priority is not None:
+        scores *= priority[y, x]
     size = min(budget, np.count_nonzero(scores))
     if not size:
         return np.empty((0, 2), "f4")
@@ -199,7 +211,37 @@ def _open_sites(footprint, group, budget, rng):
     return (np.column_stack((x[pick], y[pick])) + delta[choose[pick]] / 3).astype("f4")
 
 
-def trace(field: Field) -> Stitches:
+def _density(field, profiles):
+    """Estimate relative width and density only where resolved bundles support them."""
+    x, y = np.rint(profiles.xy).astype(int).T
+    shape = field.labels.shape
+    weight = np.zeros(shape, "f4")
+    weight[y, x] = np.minimum(profiles.contrast * 6, 1)
+    support = cv2.GaussianBlur(weight, (0, 0), 2)
+
+    def ratio(values):
+        samples = np.zeros(shape, "f4")
+        samples[y, x] = (values / np.median(values) - 1) * weight[y, x]
+        smooth = cv2.GaussianBlur(samples, (0, 0), 2)
+        return np.clip(smooth / np.maximum(support, 0.06), -0.4, 0.4)
+
+    width = 1 + 0.32 * ratio(profiles.width_mm)
+    density = (1 - ratio(profiles.spacing_mm)) * (1 + 2 * weight)
+    return width, density
+
+
+def _distribute(x, y, density, budget, rng):
+    # Weighted draws without replacement. First cover distinct 4x4 cells, then
+    # admit secondary sites. A smaller observed bundle pitch gets more seeds.
+    keys = rng.exponential(size=len(x)) / density[y, x]
+    cells = (y // 4) * density.shape[1] + x // 4
+    rank = np.lexsort((keys, cells))
+    extra = np.r_[False, np.diff(cells[rank]) == 0]
+    keys[rank[extra]] += 1
+    return np.argsort(keys)[:budget]
+
+
+def trace(field: Field, profiles: Ridges | None = None) -> Stitches:
     """Use repeatable seed jitter and progressively shorter gap-filling passes."""
     random = np.random.default_rng(117)
     group = field.labels
@@ -213,16 +255,39 @@ def trace(field: Field) -> Stitches:
         (0.011, (9, 17)),
         (0.0063, (8, 16)),
     ]
+    width = density = priority = None
+    if profiles is not None:
+        if len(profiles.xy):
+            width, density = _density(field, profiles)
+        else:
+            density = np.ones(group.shape, "f4")
+        # Prioritize internal seams. Silhouette pixels are often mixed with cloth.
+        priority = 1 + 2.5 * (
+            cv2.dilate(group, np.ones((7, 7), "u1")) != cv2.erode(group, np.ones((7, 7), "u1"))
+        )
+        priority[distance(group > 0) <= 2] = 0.32
+        passes = [
+            (0.053, (15, 31)),
+            (0.022, (14, 25)),
+            (0.016, (12, 22)),
+            (0.012, (11, 20)),
+            (0.009, (10, 18)),
+            (0.006, (9, 17)),
+        ]
     for i, (fraction, limits) in enumerate(passes):
         budget = min(len(y), max(1, round(fraction * len(y))))
         if i:
-            seeds = _open_sites(footprint, group, budget, random)
+            seeds = _open_sites(footprint, group, budget, random, priority)
             if len(seeds) == 0:
                 break
         else:
-            pick = random.choice(len(y), budget, replace=False)
+            pick = (
+                random.choice(len(y), budget, replace=False)
+                if density is None
+                else _distribute(x, y, density, budget, random)
+            )
             seeds = np.column_stack((x[pick], y[pick])) + random.uniform(-0.27, 0.27, (len(pick), 2))
-        batch = _lay(field, seeds.astype("f4"), limits, i, random)
+        batch = _lay(field, seeds.astype("f4"), limits, i, random, width)
         if batch is None:
             continue
         strokes, xy = batch

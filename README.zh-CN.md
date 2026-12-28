@@ -106,15 +106,17 @@ loomesh --artifact-dir ./artifact --assets --flatten --glb-backend python --deno
 
 两项修正默认关闭。原始烘焙贴图、显影和科研 PLY 均保留。去影用底布估计平滑光场，无法区分缓慢变化的染色与阴影。可用 `--web-max-texture 1024` 限制嵌入贴图尺寸，保留网格。查看 `qa/web_glb*.json` 了解纹理降采样误差和文件大小。
 
-## 从展平 GLB 推断可编辑针迹（实验）
+## 可编辑针迹（实验）
 
 ```sh
 loomesh reconstruct flat.glb --output study
+loomesh reconstruct flat.glb --method evidence --output study-r2
+loomesh reconstruct rectified.png --method evidence --mm-per-pixel 0.1 --analysis-only --output photo
 ```
 
 打开 `study/stitches.blend` 即可逐针编辑。源网格和贴图作为隐藏参考保留。每次运行使用新目录。可通过 `--blender 路径` 或 `BLENDER_BIN` 指定 Blender，也可用 `--analysis-only` 只输出数组和报告。可选的 `--guide 文件.npz` 提供与源文件绑定的分区和方向提示。
 
-该命令独立于扫描流程，要求输入具有单张规则公制 UV 网格和内嵌 LooMesh 贴图。自动分区按连通区域分组，针脚端点、粗细和交叠次序均为推断。详见[输入约定、Python API 和适用边界](docs/stitch-reconstruction.md)。
+默认的 `--method classic` 要求单张规则公制 UV 网格和内嵌 LooMesh 贴图。`--method evidence` 增加线束横截面分析、边界归属、密度排针和逐针交叉索引，也接受带尺度的正射 PNG（`--mm-per-pixel`）、有法线的毫米制 PLY 或已完成展平的作品目录。仅 GLB 内嵌参考网格。Python 使用 `method="evidence"`，只有 PNG 需要 `mm_per_pixel`。针脚端点、粗细与交叠次序均为推断。详见[输入约定](docs/stitch-reconstruction.md)和[参考文献](docs/references.md)。
 
 ## 复现与科研展平
 

@@ -930,6 +930,56 @@
       "acceptance": "核对原生直针坐标、半径、图层、内嵌参考和实际进程覆盖"
     },
     {
+      "milestone": "R2",
+      "suite": "science",
+      "id": "STITCH-07",
+      "gates": {
+        "core": "tests/science/test_evidence_stitches.py::test_metric_observations"
+      },
+      "fixture": "已知像素中心、彩色图、几何与联合缺测",
+      "acceptance": "尺度、孔洞、无效输入和多源公制投影"
+    },
+    {
+      "milestone": "R2",
+      "suite": "science",
+      "id": "STITCH-08",
+      "gates": {
+        "core": "tests/science/test_evidence_stitches.py::test_boundary_ownership"
+      },
+      "fixture": "同色台阶与高度反转",
+      "acceptance": "边界误差不超过两格，平面拒判"
+    },
+    {
+      "milestone": "R2",
+      "suite": "science",
+      "id": "STITCH-09",
+      "gates": {
+        "core": "tests/science/test_evidence_stitches.py::test_bundle_profiles"
+      },
+      "fixture": "高斯线束、平面和欠采样",
+      "acceptance": "中心偏差半格内，宽度与间隔误差不超过 20%"
+    },
+    {
+      "milestone": "R2",
+      "suite": "science",
+      "id": "STITCH-10",
+      "gates": {
+        "core": "tests/science/test_evidence_stitches.py::test_density_and_axes"
+      },
+      "fixture": "平行与放射方向场",
+      "acceptance": "密度响应、无证据回退、轴偏差与直线度"
+    },
+    {
+      "milestone": "R2",
+      "suite": "science",
+      "id": "STITCH-11",
+      "gates": {
+        "core": "tests/science/test_evidence_stitches.py::test_contact_topology"
+      },
+      "fixture": "投影交叉与反向强冲突",
+      "acceptance": "上下关系、未知、位移预算及逐针邻接回读"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",

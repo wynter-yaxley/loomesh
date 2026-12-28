@@ -18,7 +18,7 @@ from loomesh.workflows.fusion import Plan
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Map a DNG photo to a PLY scan and optionally build assets.",
-        epilog="For experimental GLB to editable stitches, see loomesh reconstruct --help.",
+        epilog="For experimental editable stitches, see loomesh reconstruct --help.",
     )
     p.add_argument(
         "--artifact-dir", type=Path, help="Artifact root (LOOMESH_ARTIFACT_DIR or ./artifact)"
@@ -91,9 +91,20 @@ def _reconstruct(argv: list[str]) -> None:
 
     p = argparse.ArgumentParser(
         prog="loomesh reconstruct",
-        description="Infer editable straight stitches from a flattened LooMesh GLB (experimental).",
+        description="Infer editable straight stitches from metric observations (experimental).",
     )
-    p.add_argument("source", type=Path, help="Self-contained metric GLB")
+    p.add_argument(
+        "source",
+        type=Path,
+        help="Metric GLB, or with evidence, PNG, PLY or flattened artifact directory",
+    )
+    p.add_argument(
+        "--method",
+        choices=("classic", "evidence"),
+        default="classic",
+        help="Classic GLB (default) or R2 evidence reconstruction",
+    )
+    p.add_argument("--mm-per-pixel", type=float, help="Required scale for a rectified PNG only")
     p.add_argument("--output", type=Path, required=True, help="New output directory")
     p.add_argument("--guide", type=Path, help="Optional source-bound NPZ with region hints")
     mode = p.add_mutually_exclusive_group()

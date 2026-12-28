@@ -1,8 +1,8 @@
-# 从展平 GLB 推断可编辑针迹
+# 从公制观测推断可编辑针迹
 
 ## 运行
 
-本实验从已导出的展示模型开始，单独运行。输入和引导文件只读。输出目录必须尚不存在，分析或 Blender 失败时不发布结果。无需改变原扫描管线或安装 AI 扩展。
+本实验单独运行。输入和引导文件只读。输出目录必须尚不存在，分析或 Blender 失败时不发布结果。无需改变原扫描管线或安装 AI 扩展。
 
 ```sh
 loomesh reconstruct flat.glb --output analysis --analysis-only
@@ -19,7 +19,33 @@ report = reconstruct(Path("flat.glb"), Path("study"), analysis_only=True)
 print(report["contacts"])
 ```
 
-## 输入范围
+## R2 观测与证据
+
+默认 `--method classic` 保留 R1 的 GLB 推断。显式传入 `--method evidence` 或 Python 参数 `method="evidence"` 才执行 R2。方法修订分别为 `straight-stitches-v1` 和 `evidence-stitches-v2`。详见[研究路线和验收表](stitch-roadmap.md)与[论文、项目和许可](references.md)。
+
+```sh
+loomesh reconstruct flat.glb --method evidence --output study-r2
+loomesh reconstruct rectified.png --mm-per-pixel 0.1 --method evidence --output photo
+loomesh reconstruct scan.ply --method evidence --output relief
+loomesh reconstruct ./artifact --method evidence --analysis-only --output joint
+```
+
+| 输入 | 公制网格与适用条件 |
+|---|---|
+| GLB | 同下方 GLB 契约。记录贴图和高度格的较粗轴间距。仅此模式保存隐藏的参考网格 |
+| PNG | 已校正透视、等距采样、四周露出底布的彩色照片。必须指定正数 `--mm-per-pixel`（Python 为 `mm_per_pixel`），示例数值需按实物换算。引导摘要绑定文件内容和尺度。以边缘中位色估计前景，缺少实测高度 |
+| PLY | 毫米制、带定向法线的密集表面。复用 PCA 投影和带通高度，仅使用测到的格点。以灰色表示缺少照片。稀疏点或强褶皱宜先走扫描管线 |
+| 已展平作品目录 | 复用同次扫描栅格、已选配准、显影颜色、照片特征与底布拟合。保留照片和实测高度的共同有效区，输入摘要按上述依赖文件内容计算。须自行确认文件来自同次融合。报告的间距对应配准后网格 |
+
+非 GLB 网格按输入像素中心采样并相对工作格中心输出。插值不代表新增观测。自动分区按颜色、高度、坡度及无向轴的变化分隔相接区域，有引导时沿用指定分区。越过内部边界比较高度，仅在相邻区之间有明确高差时投票。自动模式可能合并弱边界或拆分花纹。单张照片无法恢复绝对高度。
+
+R2 增加以下可回查数组。索引均从零开始，使用 `np.load(path, allow_pickle=False)` 读取。
+
+- `evidence.npz` 中 `axis2` 为二倍角余弦和正弦，`owner` 为边界较高侧的区域编号，0 表示未知。`center_px` 是工作格中的列行坐标。沿轴的法线取横截面，通过局部抛物线峰、半高交点和邻峰估计 `width_mm`、`spacing_mm` 和 `contrast`。对比度为归一化亮度差，单独 PLY 使用毫米高度差。要求同区完整剖面、可分辨宽度和邻峰。一个线束可产生许多样本。
+- `contacts.npz` 中 `profile_index` 为控制点一格内最近的剖面编号，−1 表示无。`near_profile` 仅表示该针存在邻近样本，`end_in_region` 记录两端是否落入本区。所有端点均为推断。分散播种后按剩余空隙补针，可分辨线束的相对宽度只对生成半径做有限修正。
+- `boundary_vote` 为 +1 时支持 a 在上，−1 时支持 b 在上，0 表示无票。`conflict` 标出强冲突。`indptr[i]:indptr[i+1]` 切出第 i 针的 `neighbor` 和 `contact_index`，包含未知交叉。上下约束仅改变整针高度，优先维持层序，再争取净空。没有推导生产针序。
+
+## GLB 输入范围
 
 使用可信本地 LooMesh 展平 GLB 2.0，单个无变换节点、单个有索引的三角网格、紧密排列的 float32 位置与 UV、内嵌底色、粗糙度和切线法线。网格位置单位为米。只支持规则 UV 格点和单一、无镜像的仿射平面投影。投影最大分量残差上限为 0.02 mm，**该检查无法判断实物是否真的已展平**。不支持任意场景、外部纹理、压缩几何或多块 UV 岛。
 
@@ -48,4 +74,4 @@ print(report["contacts"])
 5. `contacts.npz` 的 `a,b` 为从零开始的针迹索引，`ta,tb` 为归一化交点参数。候选按 `accepted` 筛选，`upper=-1` 表示未知。高度差和净空数组只含已接受项，`z_shift_mm` 逐针记录。负净空表示按交点估计仍有重叠风险。
 6. `report.json` 记录输入、引导和产物摘要，列出候选、已判定、未知、符合预测次序和满足净空的数量。次序满足率衡量求解器对自身约束的满足程度。没有独立针迹标注时，真实走线、遮挡下的结构、背面与制作顺序仍未知。近似平行的相邻针迹也可能互穿。
 
-[合成验收](testing.md) 覆盖 STITCH-01 至 STITCH-06。实验产物不参与原扫描缓存，不可用作科研测量真值。
+[合成验收](testing.md) 覆盖 STITCH-01 至 STITCH-11。实验产物不参与原扫描缓存，不可用作科研测量真值。

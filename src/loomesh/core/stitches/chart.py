@@ -9,6 +9,8 @@ import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
+from loomesh.core.assets.textures import bake_roughness
+
 from .model import PITCH, Chart
 
 # Keep enough space for the longest straight candidate and its look-ahead.
@@ -176,4 +178,56 @@ def read_chart(source: Path) -> Chart:
         origin,
         hashlib.sha256(data).hexdigest(),
         err,
+        float(np.max(np.linalg.norm(affine[:2], axis=1) / color.shape[1::-1])),
+        float(
+            np.max(
+                np.linalg.norm(affine[:2], axis=1)
+                * [np.median(np.diff(np.unique(u)).astype(float)) for u in uv.T]
+            )
+        ),
+    )
+
+
+def metric_grid(
+    bgr: np.ndarray | None,
+    height: np.ndarray | None,
+    valid: np.ndarray,
+    response: np.ndarray,
+    pitch: float,
+    sha: str,
+) -> Chart:
+    """Resample registered pixel centres. Only fully supported footprints are valid."""
+    if not np.isfinite(pitch) or pitch <= 0:
+        raise ValueError("Expected a positive finite scale in mm/px")
+    if response.shape != valid.shape or any(
+        a is not None and a.shape[:2] != valid.shape for a in (bgr, height)
+    ):
+        raise ValueError("Inconsistent observation shapes")
+    extent = np.rint((np.array(valid.shape[::-1]) - 1) * pitch / PITCH) + 1 + 2 * _MARGIN
+    if extent.max() >= 32767 or extent.prod() > _MAX_PIXELS:
+        raise ValueError("Chart exceeds the reconstruction grid budget")
+    size = (int(extent[0]), int(extent[1]))
+    scale = pitch / PITCH
+    matrix = np.array([[scale, 0, _MARGIN], [0, scale, _MARGIN]])
+
+    def sample(a):
+        return cv2.warpAffine(a, matrix, size, borderMode=cv2.BORDER_REPLICATE)
+
+    mask = cv2.warpAffine(valid.astype("f4"), matrix, size) == 1
+    color = sample(bgr) if bgr is not None else np.full((*mask.shape, 3), 174, "u1")
+    z = sample(height.astype("f4")) if height is not None else np.zeros(mask.shape, "f4")
+    dy, dx = np.gradient(z, PITCH)
+    slopes = -np.stack((dx, dy), axis=-1)
+    rough = bake_roughness(sample(response.astype("f4")), mask)[0][..., 1]
+    return Chart(
+        color,
+        rough,
+        slopes,
+        z,
+        mask,
+        (extent - 1) / 2,
+        sha,
+        0.0,
+        pitch if bgr is not None else None,
+        pitch if height is not None else None,
     )

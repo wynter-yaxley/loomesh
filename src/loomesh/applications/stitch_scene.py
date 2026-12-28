@@ -99,11 +99,12 @@ def main() -> None:
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
     scene.unit_settings.length_unit = "MILLIMETERS"
-    bpy.ops.import_scene.gltf(filepath=str(source))
-    (reference,) = scene.objects
-    reference.name = "Source reference"
-    reference.hide_viewport = reference.hide_render = True
-    bpy.ops.file.pack_all()
+    if source.suffix.lower() == ".glb":
+        bpy.ops.import_scene.gltf(filepath=str(source))
+        (reference,) = scene.objects
+        reference.name = "Source reference"
+        reference.hide_viewport = reference.hide_render = True
+        bpy.ops.file.pack_all()
     with np.load(folder / "stitches.npz", allow_pickle=False) as data:
         arrays = dict(data)
     _layers(scene, arrays)

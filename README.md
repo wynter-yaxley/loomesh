@@ -106,15 +106,17 @@ Use `--assets` for the original mesh, `--flatten` for the flattened mesh, or bot
 
 Both corrections are opt-in and preserve the original bakes, decoded image and research PLYs. Illumination estimation can confuse slow dye variations with shadows. Use `--web-max-texture 1024` to limit embedded textures while retaining the mesh. See `qa/web_glb*.json` for texture resampling errors and file size.
 
-## Editable stitches from a flattened GLB (experimental)
+## Editable stitches (experimental)
 
 ```sh
 loomesh reconstruct flat.glb --output study
+loomesh reconstruct flat.glb --method evidence --output study-r2
+loomesh reconstruct rectified.png --method evidence --mm-per-pixel 0.1 --analysis-only --output photo
 ```
 
 Open `study/stitches.blend` to edit individual straight splines. The source mesh is packed as a hidden reference. Use a new output directory for each run. Select Blender with `--blender PATH` or `BLENDER_BIN`, or use `--analysis-only` to write arrays and a report without Blender. An optional `--guide FILE.npz` supplies source-bound regions and orientation hints.
 
-This separate workflow expects a single regular metric UV chart and embedded LooMesh textures. Automatic regions are connected components. Stitch endpoints, widths and crossing orders are hypotheses. See the [input contract, Python API and limitations](docs/stitch-reconstruction.md).
+`--method classic` (default) expects a single regular metric UV chart and embedded LooMesh textures. `--method evidence` adds local bundle profiles, boundary ownership, density-guided placement and per-stitch contact lists. It also accepts a rectified PNG with known scale (`--mm-per-pixel`), a millimetre PLY with normals or a completed flattened artifact directory. Only GLB embeds a reference mesh. In Python, pass `method="evidence"` and, for PNG only, `mm_per_pixel`. Stitch endpoints, widths and crossing orders are hypotheses. See the [input contract](docs/stitch-reconstruction.md) and [references](docs/references.md).
 
 ## Reproducible runs
 

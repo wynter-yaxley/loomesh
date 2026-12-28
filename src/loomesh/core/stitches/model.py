@@ -20,6 +20,8 @@ class Chart:
     origin: np.ndarray
     sha256: str
     fit_mm: float
+    color_pitch_mm: float | None = None
+    height_pitch_mm: float | None = None
 
 
 @dataclass
@@ -39,6 +41,7 @@ class Field:
     edge: np.ndarray
     surface: np.ndarray
     origin: np.ndarray
+    owner: np.ndarray | None = None
 
 
 @dataclass

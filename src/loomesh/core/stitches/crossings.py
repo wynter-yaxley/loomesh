@@ -6,6 +6,7 @@ from scipy.spatial import KDTree
 
 from .model import ACCENT, FOLD, PITCH, Chart, Guide, Stitches
 from .orientation import gaussian as blur
+from .topology import adjacency, local_order, polish
 
 
 def _intersections(start, end):
@@ -106,12 +107,30 @@ def _solve(first, second, gap, w, floor, dz):
     return offset, provisional
 
 
-def resolve(stitches: Stitches, chart: Chart, guide: Guide) -> tuple[dict, dict]:
+def _contact_radii(stitches, a, b, ta, tb):
+    xyz, widths, lengths = stitches.xyz, stitches.widths, stitches.lengths
+    lo, hi = stitches.offsets[:-1], stitches.offsets[1:] - 1
+    # Radius is piecewise linear along each saved poly spline, including tips.
+    p = xyz[:, :2]
+    unit = p[hi] - p[lo]
+    sid = np.repeat(np.arange(len(lo)), lengths)
+    param = np.sum((p - p[lo[sid]]) * unit[sid], axis=1) / np.sum(unit**2, axis=1)[sid]
+
+    def getradius(index, t):
+        return np.interp(index * 2 + t, sid * 2 + param, widths)
+
+    ra = getradius(a, ta)
+    rb = getradius(b, tb)
+    return ra, rb, sid
+
+
+def resolve(
+    stitches: Stitches, chart: Chart, guide: Guide, owner: np.ndarray | None = None
+) -> tuple[dict, dict]:
     """Assign supported orders and translate each whole stitch in place."""
-    xyz, widths, lengths, labels, bgr = (
+    xyz, widths, labels, bgr = (
         stitches.xyz,
         stitches.widths,
-        stitches.lengths,
         stitches.labels,
         stitches.bgr,
     )
@@ -135,21 +154,17 @@ def resolve(stitches: Stitches, chart: Chart, guide: Guide) -> tuple[dict, dict]
     prior = 0.34 * special * ((labels[a] == face).astype(float) - (labels[b] == face))
     margin = raw + prior
     keep = (np.abs(margin) > 0.185) & ~((raw * prior < 0) & (np.abs(raw) > 0.24))
+    extra = {}
+    if owner is not None:
+        raised = owner[py, px]
+        vote = (labels[a] == raised).astype("i1") - (labels[b] == raised)
+        margin, keep, conflict = local_order(raw, prior, vote)
+        extra = dict(boundary_vote=vote, conflict=conflict, **adjacency(len(labels), a, b))
     ready = np.flatnonzero(keep)
     first = np.where(margin > 0, a, b)[keep]
     second = np.where(margin > 0, b, a)[keep]
 
-    # Radius is piecewise linear along each saved poly spline, including tips.
-    p = xyz[:, :2]
-    unit = p[hi] - p[lo]
-    sid = np.repeat(np.arange(len(lo)), lengths)
-    param = np.sum((p - p[lo[sid]]) * unit[sid], axis=1) / np.sum(unit**2, axis=1)[sid]
-
-    def getradius(index, t):
-        return np.interp(index * 2 + t, sid * 2 + param, widths)
-
-    ra = getradius(a, ta)
-    rb = getradius(b, tb)
+    ra, rb, sid = _contact_radii(stitches, a, b, ta, tb)
     dz = (start[a, 2] + ta * (end[a, 2] - start[a, 2])) - (start[b, 2] + tb * (end[b, 2] - start[b, 2]))
     dz *= np.sign(margin)
     gap = ra + rb - dz
@@ -157,10 +172,13 @@ def resolve(stitches: Stitches, chart: Chart, guide: Guide) -> tuple[dict, dict]
     w = np.abs(margin[keep])
     floor = np.maximum(-0.14, np.maximum.reduceat(widths - xyz[:, 2], lo) + 0.004)
     offset, provisional = _solve(first, second, gap[keep], w, floor, dz[keep])
+    if owner is not None:
+        offset = polish(first, second, gap[keep], floor, dz[keep], offset)
     xyz[:, 2] += offset[sid]
     after = dz[keep] + offset[first] - offset[second]
     # Keep low support candidates in the report, without assigning an order.
     contacts = {
+        **extra,
         "a": a,
         "b": b,
         "ta": ta,

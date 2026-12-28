@@ -64,7 +64,7 @@ flowchart TB
 | 网格、UV、法线、展示修正与 GLB | [assets](../src/loomesh/core/assets/) | 展示修正不回写科研主档 |
 | 启用目标、安排步骤与恢复运行 | [fusion.py](../src/loomesh/workflows/fusion.py) · [runner.py](../src/loomesh/workflows/runner.py) | 先检查输入、参数、源码、上游和产物，再决定复用 |
 | 命令、Blender 和设备选择 | [applications](../src/loomesh/applications/) | 仅在 Blender 进程使用 bpy |
-| 从展平 GLB 推断可编辑直针 | [stitches](../src/loomesh/core/stitches/) · [reconstruction.py](../src/loomesh/workflows/reconstruction.py) | [显式实验](stitch-reconstruction.md)，独立目录，不修改融合计划和科研主档 |
+| 从展平 GLB、正射照片、点云或配准结果推断可编辑直针 | [stitch_inputs.py](../src/loomesh/workflows/stitch_inputs.py) · [stitches](../src/loomesh/core/stitches/) · [reconstruction.py](../src/loomesh/workflows/reconstruction.py) | [显式实验](stitch-reconstruction.md)，独立目录，不修改融合计划和科研主档 |
 
 ## 按数据看执行顺序
 
