@@ -11,6 +11,8 @@ def test_catalog_uses_explicit_gates():
     cases = json.loads((ROOT / "docs/test-catalog.json").read_bytes())["cases"]
     cases[0]["milestone"] = "future"
     assert _catalog(cases)["core"] == required_cases()
+    with pytest.raises(ValueError, match="missing active"):
+        _catalog([case for case in cases if case["id"] != "STITCH-16"])
     cases[0]["gates"] = {"bench": cases[0]["gates"]["core"]}
     with pytest.raises(ValueError, match="gate"):
         _catalog(cases)

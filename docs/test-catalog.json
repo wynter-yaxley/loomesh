@@ -980,6 +980,56 @@
       "acceptance": "上下关系、未知、位移预算及逐针邻接回读"
     },
     {
+      "milestone": "R3",
+      "suite": "science",
+      "id": "STITCH-12",
+      "gates": {
+        "core": "tests/science/test_stitch_study.py::test_visible_spans"
+      },
+      "fixture": "已知亮脊、截断和错位片段",
+      "acceptance": "起止位置与公制坐标、同区去重、缺测截断与邻域分类"
+    },
+    {
+      "milestone": "R3",
+      "suite": "science",
+      "id": "STITCH-13",
+      "gates": {
+        "core": "tests/science/test_stitch_study.py::test_layer_evidence"
+      },
+      "fixture": "正交双通道、反向证据、空洞和不可能层序",
+      "acceptance": "固定平面与线径、整针位移限制、分歧和不可行提案保留未知"
+    },
+    {
+      "milestone": "R4",
+      "suite": "science",
+      "id": "STITCH-14",
+      "gates": {
+        "core": "tests/science/test_stitch_study.py::test_opposing_lights"
+      },
+      "fixture": "合成四光位正交条纹和常量场",
+      "acceptance": "恢复轴向，平坦场无方向，拒绝缺帧与非法亮度"
+    },
+    {
+      "milestone": "R5",
+      "suite": "science",
+      "id": "STITCH-15",
+      "gates": {
+        "core": "tests/science/test_stitch_study.py::test_virtual_route"
+      },
+      "fixture": "窗口内外的已知直针、偏序及循环",
+      "acceptance": "保持已判次序，半步量化误差内，拒绝越界和循环"
+    },
+    {
+      "milestone": "R3",
+      "suite": "science",
+      "id": "STITCH-16",
+      "gates": {
+        "core": "tests/science/test_stitch_study.py::test_study_cli"
+      },
+      "fixture": "合成 GLB 与四张光照输入",
+      "acceptance": "显式实验、独立数组、摘要、默认行为与失败清理"
+    },
+    {
       "milestone": "M6",
       "suite": "science",
       "id": "EXT-01",

@@ -12,17 +12,22 @@ from tools.coverage_gate import BLENDER_STITCHES
 
 def test_reopen_stitches(tmp_path, monkeypatch):
     source = stitch_chart(tmp_path)
-    out = tmp_path / "edit"
     run = subprocess.run
 
     def measured(cmd, check):
         return run(instrument(cmd, tmp_path, BLENDER_STITCHES), check=check)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", measured)
-        report = reconstruct(source, out)
-    assert report["outputs"]["stitches.blend"]
+    for method in ("classic", "experimental"):
+        out = tmp_path / method
+        with monkeypatch.context() as patch:
+            patch.setattr(subprocess, "run", measured)
+            report = reconstruct(source, out, method=method)
+        assert report["outputs"]["stitches.blend"]
+        _reopen(out)
     check_coverage(tmp_path, BLENDER_STITCHES)
+
+
+def _reopen(out):
     subprocess.run(
         [
             resolve_blender(),

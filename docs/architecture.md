@@ -66,6 +66,8 @@ flowchart TB
 | 命令、Blender 和设备选择 | [applications](../src/loomesh/applications/) | 仅在 Blender 进程使用 bpy |
 | 从展平 GLB、正射照片、点云或配准结果推断可编辑直针 | [stitch_inputs.py](../src/loomesh/workflows/stitch_inputs.py) · [stitches](../src/loomesh/core/stitches/) · [reconstruction.py](../src/loomesh/workflows/reconstruction.py) | [显式实验](stitch-reconstruction.md)，独立目录，不修改融合计划和科研主档 |
 
+实验针迹沿用上述入口。[线束](../src/loomesh/core/stitches/bundles.py)、[层序](../src/loomesh/core/stitches/layers.py)、[光位](../src/loomesh/core/stitches/lighting.py)与[路径](../src/loomesh/core/stitches/routing.py)处理数组。[stitch_study.py](../src/loomesh/workflows/stitch_study.py) 读写辅助观测和预览，不依赖 Blender。
+
 ## 按数据看执行顺序
 
 下图只表示主要数据流。完整依赖由 [融合计划](../src/loomesh/workflows/fusion.py) 根据目标计算。执行 `loomesh --assets --flatten --dry-run` 可查看本次命令，不会写入作品目录。

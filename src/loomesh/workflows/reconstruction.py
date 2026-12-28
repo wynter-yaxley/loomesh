@@ -12,7 +12,9 @@ from scipy.spatial import KDTree
 
 from loomesh.core.files import digest
 from loomesh.core.stitches.boundaries import boundary_owner, split_regions
+from loomesh.core.stitches.bundles import visible_bundles
 from loomesh.core.stitches.crossings import resolve
+from loomesh.core.stitches.layers import refine_layers
 from loomesh.core.stitches.model import PITCH
 from loomesh.core.stitches.orientation import orientation
 from loomesh.core.stitches.regions import regions
@@ -20,6 +22,7 @@ from loomesh.core.stitches.ridges import ridges
 from loomesh.core.stitches.tracing import trace
 from loomesh.workflows.paths import resolve_blender
 from loomesh.workflows.stitch_inputs import observations
+from loomesh.workflows.stitch_study import StudyOptions, study_outputs
 
 
 def _palette(bgr: np.ndarray, swatches: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
@@ -37,13 +40,20 @@ def _palette(bgr: np.ndarray, swatches: np.ndarray | None) -> tuple[np.ndarray, 
     return ids.ravel(), rgb
 
 
-def _analyze(source: Path, folder: Path, guide: Path | None, method: str, scale: float | None) -> dict:
-    chart = observations(source, method, scale)
+def _analyze(
+    source: Path,
+    folder: Path,
+    guide: Path | None,
+    method: str,
+    scale: float | None,
+    options: StudyOptions | None,
+) -> dict:
+    chart = observations(source, "evidence" if method == "experimental" else method, scale)
     hints = regions(chart, guide)
     field = orientation(chart, hints)
     profiles = None
     evidence = {}
-    if method == "evidence":
+    if method != "classic":
         if guide is None:
             hints = split_regions(chart, hints, field.line)
             field = orientation(chart, hints)
@@ -61,20 +71,55 @@ def _analyze(source: Path, folder: Path, guide: Path | None, method: str, scale:
         evidence["profile_samples"] = len(profiles.xy)
     stitches = trace(field, profiles)
     contacts, order = resolve(stitches, chart, hints, field.owner)
-    if profiles is not None:
-        xy = stitches.xyz[:, :2] / [PITCH, -PITCH] + chart.origin
-        _, match = KDTree(profiles.xy).query(xy, distance_upper_bound=1)
-        index = np.asarray(match)
-        index[index == len(profiles.xy)] = -1
-        supported = np.logical_or.reduceat(index >= 0, stitches.offsets[:-1])
-        evidence["near_profile"] = int(supported.sum())
-        evidence["conflicts"] = int(contacts["conflict"].sum())
-        contacts["profile_index"] = index
-        contacts["near_profile"] = supported
-        ends = np.column_stack((stitches.offsets[:-1], stitches.offsets[1:] - 1))
-        x, y = np.rint(xy[ends]).astype(int).transpose(2, 0, 1)
-        contacts["end_in_region"] = hints.labels[y, x] == stitches.labels[:, None]
     ids, colors = _palette(stitches.bgr, hints.palette)
+    if profiles is not None:
+        if method == "experimental":
+            bundles = visible_bundles(chart, field, profiles)
+            order = refine_layers(stitches, chart, contacts)
+            evidence["study"] = study_outputs(
+                folder, options or StudyOptions(), stitches, ids, contacts, bundles
+            )
+        _match_profiles(stitches, chart, profiles, hints, contacts, evidence)
+    _save(folder, chart, hints, stitches, ids, colors, contacts)
+    revisions = {
+        "classic": "straight-stitches-v1",
+        "evidence": "evidence-stitches-v2",
+        "experimental": "experimental-stitches-v1",
+    }
+    return {
+        "method": revisions[method],
+        "input": "aligned" if source.is_dir() else source.suffix.lower()[1:],
+        "color_pitch_mm": chart.color_pitch_mm,
+        "height_pitch_mm": chart.height_pitch_mm,
+        "experimental": True,
+        "source_sha256": chart.sha256,
+        "guide_sha256": digest(guide) if guide else None,
+        "pitch_mm": PITCH,
+        "uv_fit_max_mm": chart.fit_mm,
+        "stitches": len(stitches.lengths),
+        "points": len(stitches.xyz),
+        "layers": len(np.unique(stitches.labels)),
+        "contacts": order,
+        **evidence,
+    }
+
+
+def _match_profiles(stitches, chart, profiles, hints, contacts, evidence):
+    xy = stitches.xyz[:, :2] / [PITCH, -PITCH] + chart.origin
+    _, match = KDTree(profiles.xy).query(xy, distance_upper_bound=1)
+    index = np.asarray(match)
+    index[index == len(profiles.xy)] = -1
+    supported = np.logical_or.reduceat(index >= 0, stitches.offsets[:-1])
+    evidence["near_profile"] = int(supported.sum())
+    evidence["conflicts"] = int(contacts["conflict"].sum())
+    contacts["profile_index"] = index
+    contacts["near_profile"] = supported
+    ends = np.column_stack((stitches.offsets[:-1], stitches.offsets[1:] - 1))
+    x, y = np.rint(xy[ends]).astype(int).transpose(2, 0, 1)
+    contacts["end_in_region"] = hints.labels[y, x] == stitches.labels[:, None]
+
+
+def _save(folder, chart, hints, stitches, ids, colors, contacts):
     np.savez_compressed(folder / "contacts.npz", **contacts)
     np.savez_compressed(
         folder / "regions.npz",
@@ -93,22 +138,6 @@ def _analyze(source: Path, folder: Path, guide: Path | None, method: str, scale:
         ids=ids,
         colors=colors,
     )
-    return {
-        "method": "straight-stitches-v1" if method == "classic" else "evidence-stitches-v2",
-        "input": "aligned" if source.is_dir() else source.suffix.lower()[1:],
-        "color_pitch_mm": chart.color_pitch_mm,
-        "height_pitch_mm": chart.height_pitch_mm,
-        "experimental": True,
-        "source_sha256": chart.sha256,
-        "guide_sha256": digest(guide) if guide else None,
-        "pitch_mm": PITCH,
-        "uv_fit_max_mm": chart.fit_mm,
-        "stitches": len(stitches.lengths),
-        "points": len(stitches.xyz),
-        "layers": len(np.unique(stitches.labels)),
-        "contacts": order,
-        **evidence,
-    }
 
 
 def _export(source: Path, folder: Path, blender: Path | None) -> None:
@@ -140,8 +169,11 @@ def reconstruct(
     mm_per_pixel: float | None = None,
     analysis_only: bool = False,
     blender: Path | None = None,
+    study: StudyOptions | None = None,
 ) -> dict:
     """Create a new directory of inferred geometry, evidence and optionally a .blend."""
+    if study is not None and method != "experimental":
+        raise ValueError("Study options require --method experimental")
     source, output = source.resolve(), output.resolve()
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}")
@@ -149,7 +181,7 @@ def reconstruct(
     with TemporaryDirectory(dir=output.parent) as tmp:
         folder = Path(tmp) / "result"
         folder.mkdir()
-        report = _analyze(source, folder, guide, method, mm_per_pixel)
+        report = _analyze(source, folder, guide, method, mm_per_pixel, study)
         if not analysis_only:
             _export(source, folder, blender)
         report["outputs"] = {p.name: digest(p) for p in sorted(folder.iterdir())}

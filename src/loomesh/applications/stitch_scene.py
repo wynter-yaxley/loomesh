@@ -91,6 +91,42 @@ def _studio(scene: Any, xyz: np.ndarray) -> None:
             space.overlay.show_overlays = False
 
 
+def _study(scene: Any, folder: Path, xyz: np.ndarray) -> None:
+    """Keep annotations and test lighting outside the editable model and default render."""
+    overlay = bpy.data.collections.new("Experimental observations")
+    scene.collection.children.link(overlay)
+    overlay.hide_render = overlay.hide_viewport = True
+    with np.load(folder / "bundles.npz") as data:
+        lines = data["xy_mm"]
+    z = float(xyz[:, 2].max() + 1) * 0.001
+    marks = bpy.data.curves.new("Visible spans", "CURVE")
+    marks.dimensions = "3D"
+    marks.bevel_depth = 0.00003
+    for line in lines:
+        spline = marks.splines.new("POLY")
+        spline.points.add(1)
+        for point, (x, y) in zip(spline.points, line, strict=True):
+            point.co = (x * 0.001, y * 0.001, z, 1)
+    obj = bpy.data.objects.new("Visible spans (display height only)", marks)
+    obj.color = (1.0, 0.22, 0.04, 1)
+    overlay.objects.link(obj)
+    rig = bpy.data.collections.new("Simulated side lights")
+    scene.collection.children.link(rig)
+    rig.hide_render = rig.hide_viewport = True
+    target = scene.camera.location.copy()
+    target.z = 0
+    size = scene.camera.data.ortho_scale
+    for name, dx, dy in [("Right", 1, 0), ("Top", 0, 1), ("Left", -1, 0), ("Bottom", 0, -1)]:
+        lamp = bpy.data.lights.new(name, "AREA")
+        lamp.size = 0.3 * size
+        lamp.energy = 3.8 * (size / 0.24) ** 2
+        light = bpy.data.objects.new(name, lamp)
+        rig.objects.link(light)
+        light.location = (target.x + size * dx, target.y + size * dy, 0.68 * size)
+        light.rotation_euler = (target - light.location).to_track_quat("-Z", "Y").to_euler()
+        light.hide_render = name != "Right"
+
+
 def main() -> None:
     global bpy
     bpy = import_module("bpy")
@@ -109,6 +145,8 @@ def main() -> None:
         arrays = dict(data)
     _layers(scene, arrays)
     _studio(scene, arrays["xyz_mm"])
+    if (folder / "bundles.npz").is_file():
+        _study(scene, folder, arrays["xyz_mm"])
     bpy.ops.wm.save_as_mainfile(filepath=str(folder / "stitches.blend"), compress=True)
 
 

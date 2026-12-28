@@ -111,12 +111,15 @@ Both corrections are opt-in and preserve the original bakes, decoded image and r
 ```sh
 loomesh reconstruct flat.glb --output study
 loomesh reconstruct flat.glb --method evidence --output study-r2
+loomesh reconstruct flat.glb --method experimental --output study-layers
 loomesh reconstruct rectified.png --method evidence --mm-per-pixel 0.1 --analysis-only --output photo
 ```
 
 Open `study/stitches.blend` to edit individual straight splines. The source mesh is packed as a hidden reference. Use a new output directory for each run. Select Blender with `--blender PATH` or `BLENDER_BIN`, or use `--analysis-only` to write arrays and a report without Blender. An optional `--guide FILE.npz` supplies source-bound regions and orientation hints.
 
 `--method classic` (default) expects a single regular metric UV chart and embedded LooMesh textures. `--method evidence` adds local bundle profiles, boundary ownership, density-guided placement and per-stitch contact lists. It also accepts a rectified PNG with known scale (`--mm-per-pixel`), a millimetre PLY with normals or a completed flattened artifact directory. Only GLB embeds a reference mesh. In Python, pass `method="evidence"` and, for PNG only, `mm_per_pixel`. Stitch endpoints, widths and crossing orders are hypotheses. See the [input contract](docs/stitch-reconstruction.md) and [references](docs/references.md).
+
+Choose `--method experimental` for visible ridge spans, local arrangement descriptors and constrained layer refinement. Use `--light-frames RIGHT TOP LEFT BOTTOM` with four registered sRGB images to estimate independent texture axes. Use `--preview-window X Y WIDTH HEIGHT` for a simulated path in a small window centered at X, Y in model millimetres. Neither option changes the fitted stitches. Visible ends may be occlusions. The preview cannot drive a machine. See [study outputs and Python options](docs/stitch-reconstruction.md#experimental).
 
 ## Reproducible runs
 

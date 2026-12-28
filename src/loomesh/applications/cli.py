@@ -88,6 +88,7 @@ def from_args(args: argparse.Namespace) -> Plan:
 
 def _reconstruct(argv: list[str]) -> None:
     from loomesh.workflows.reconstruction import reconstruct
+    from loomesh.workflows.stitch_study import StudyOptions
 
     p = argparse.ArgumentParser(
         prog="loomesh reconstruct",
@@ -96,13 +97,27 @@ def _reconstruct(argv: list[str]) -> None:
     p.add_argument(
         "source",
         type=Path,
-        help="Metric GLB, or with evidence, PNG, PLY or flattened artifact directory",
+        help="Metric GLB, or with evidence/experimental, PNG, PLY or flattened artifact directory",
     )
     p.add_argument(
         "--method",
-        choices=("classic", "evidence"),
+        choices=("classic", "evidence", "experimental"),
         default="classic",
-        help="Classic GLB (default) or R2 evidence reconstruction",
+        help="Classic GLB (default), R2 evidence, or experimental bundles and layer refinement",
+    )
+    p.add_argument(
+        "--light-frames",
+        type=Path,
+        nargs=4,
+        metavar=("RIGHT", "TOP", "LEFT", "BOTTOM"),
+        help="Experimental only: four registered sRGB images for independent axis analysis",
+    )
+    p.add_argument(
+        "--preview-window",
+        type=float,
+        nargs=4,
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+        help="Experimental only: simulate a local path, center and size in model mm",
     )
     p.add_argument("--mm-per-pixel", type=float, help="Required scale for a rectified PNG only")
     p.add_argument("--output", type=Path, required=True, help="New output directory")
@@ -113,6 +128,10 @@ def _reconstruct(argv: list[str]) -> None:
     )
     mode.add_argument("--blender", type=Path, help="Blender executable (BLENDER_BIN or PATH)")
     args = p.parse_args(argv)
+    frames = vars(args).pop("light_frames")
+    window = vars(args).pop("preview_window")
+    if frames or window:
+        args.study = StudyOptions(tuple(frames) if frames else None, tuple(window) if window else None)
     try:
         result = reconstruct(**vars(args))
     except (OSError, ValueError, RuntimeError) as error:

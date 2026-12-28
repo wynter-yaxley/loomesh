@@ -11,7 +11,18 @@ with np.load(Path(bpy.data.filepath).with_suffix(".npz")) as f:
     xyz = f["xyz_mm"]
     off = f["offsets"]
     radii = f["radius_mm"]
-curves = [ob for ob in bpy.context.scene.objects if ob.type == "CURVE"]
+curves = [ob for ob in bpy.context.scene.objects if "region_id" in ob]
+bundles = Path(bpy.data.filepath).with_name("bundles.npz")
+if bundles.exists():
+    evidence = bpy.data.collections["Experimental observations"]
+    rig = bpy.data.collections["Simulated side lights"]
+    assert evidence.hide_viewport and evidence.hide_render and rig.hide_render
+    assert len(rig.objects) == 4
+    with np.load(bundles) as f:
+        assert len(evidence.objects[0].data.splines) == len(f["xy_mm"]) > 0
+else:
+    assert "Experimental observations" not in bpy.data.collections
+    assert len(curves) == len([ob for ob in bpy.context.scene.objects if ob.type == "CURVE"])
 assert len(curves) == len(np.unique(labels))
 assert bpy.data.objects["Source reference"].hide_render
 assert sum(1 for i in bpy.data.images if i.packed_file) >= 3

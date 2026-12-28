@@ -74,4 +74,38 @@ R2 增加以下可回查数组。索引均从零开始，使用 `np.load(path, a
 5. `contacts.npz` 的 `a,b` 为从零开始的针迹索引，`ta,tb` 为归一化交点参数。候选按 `accepted` 筛选，`upper=-1` 表示未知。高度差和净空数组只含已接受项，`z_shift_mm` 逐针记录。负净空表示按交点估计仍有重叠风险。
 6. `report.json` 记录输入、引导和产物摘要，列出候选、已判定、未知、符合预测次序和满足净空的数量。次序满足率衡量求解器对自身约束的满足程度。没有独立针迹标注时，真实走线、遮挡下的结构、背面与制作顺序仍未知。近似平行的相邻针迹也可能互穿。
 
-[合成验收](testing.md) 覆盖 STITCH-01 至 STITCH-11。实验产物不参与原扫描缓存，不可用作科研测量真值。
+## Experimental
+
+显式传入 `--method experimental` 时，在 R2 的同一份观测和直针上运行研究原型，报告修订为 `experimental-stitches-v1`。沿用 R2 的四类输入、0.15 mm 工作格、引导和输出目录约定。此入口使用已有工作格的颜色和坡度，无法补回已经丢失的原始像素、实测法线或遮挡内容。要与高分辨率局部试验比较，先统一观测尺度与有效区。
+
+```sh
+loomesh reconstruct flat.glb --method experimental --output study
+loomesh reconstruct flat.glb --method experimental --analysis-only --output detail \
+  --light-frames right.png top.png left.png bottom.png --preview-window 0 0 16 12
+```
+
+```python
+from pathlib import Path
+from loomesh.workflows.reconstruction import reconstruct
+from loomesh.workflows.stitch_study import StudyOptions
+
+options = StudyOptions(
+    light_frames=tuple(map(Path, ["right.png", "top.png", "left.png", "bottom.png"])),
+    preview_window=(0.0, 0.0, 16.0, 12.0),
+)
+report = reconstruct(Path("flat.glb"), Path("detail"), method="experimental",
+                     study=options, analysis_only=True)
+```
+
+两个附加选项都可省略，单独使用时保留另一项的默认值 `None`。它们不会参与原始几何拟合。若输入不满足约定，整个调用失败，输出目录不会发布。
+
+| 文件 | 如何解释 |
+|---|---|
+| `bundles.npz` | 从横截面峰沿无向轴向两侧各追踪最多 6 mm，合并同区重叠线段。`xy_mm` 是两端在模型平面的坐标，`observed` 逐端表示是否观测到持续的信号衰减。缺测和超出窗口保留为截断。`profile_index` 指向原始剖面，另有 `group`、`contrast` 和 `arrangement`。0、1、2、3 分别表示证据不足、近似齐平、错位、混合。亮脊终止不证明针孔位置，邻域描述不能用作针法真值。纯 PLY 返回空的照片线束数组。 |
+| `contacts.npz` | 在固定候选上保留 `baseline_accepted` 和 `baseline_upper`。比较照片梯度和表面坡度，`photo_vote`、`normal_vote` 为正时倾向 a 在上。缺一通道时不追加判断。稀疏线性规划仅调整整针 Z。`review` 表示与基线分歧，基线的几何对照仍保留。被拒绝的追加假设记为 `rejected`，采纳的记为 `added`。分歧和拒判均不进入最终 `accepted`。`provisional_dz_mm` 为新求解前的 R2 高差，按最终判断方向及接受集合排列。报告的 `fixed_*` 仅比较原有判断集合。 |
+| `light_axes.npz` | 可选。四张同尺寸、同曝光、已对齐的 8 位 sRGB 图，光源依次位于画面右、上、左、下。转线性亮度后对相反光位归一化差分。按输入图像自身的行列输出 `axis2` 和 `strength`，零方向表示未知。结果与模型坐标没有隐式映射。报告按顺序绑定输入摘要。 |
+| `preview_path.json` | 可选。窗口为模型坐标系的中心 X、Y、宽、高，单位 mm，Y 向上。只取两端都在窗口内的针。按已知下层优先，在相同的候选集合上比较索引基线和贪心路径，代价为空移长度加每次换色 6 mm 的假设代价。每段的 `xy_ticks` 相对于窗口中心，虚拟步长 0.1 mm。空窗、已判次序成环、量化后越界或两端重合会拒绝。未知交叉和窗外约束不参与排程。局部预览不包含背线、锁针、设备命令或试绣结论。 |
+
+实验 Blender 文件另有默认关闭的 `Experimental observations` 和 `Simulated side lights` 集合。标注高度仅便于查看。模拟单灯时关闭原棚灯的渲染，启用灯组并逐次只打开一个灯。固定曝光和机位，按上述顺序保存四张图再传入光位分析。模拟图只能诊断算法，无法验证真实丝线反射。
+
+[合成验收](testing.md) 覆盖 STITCH-01 至 STITCH-16。实验产物不参与原扫描缓存，不可用作科研测量真值。

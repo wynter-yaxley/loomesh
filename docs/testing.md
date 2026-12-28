@@ -1,6 +1,6 @@
 # 测试和科研验收
 
-[用例目录](test-catalog.json) 共 94 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 91 项，核心矩阵 84 项，资源 3 项，Blender 4 项。WEB-01 还须通过 Blender 作业中的浏览器对照。另有 2 项受控验收与 1 项后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
+[用例目录](test-catalog.json) 共 99 项，[CI 规则](../tools/quality.py) 在公开流水线中启用 96 项，核心矩阵 89 项，资源 3 项，Blender 4 项。WEB-01 还须通过 Blender 作业中的浏览器对照。另有 2 项受控验收与 1 项后续计划。pytest 参数化展开后的执行数另计。常规 CI 覆盖 Linux 3.10、3.11、3.12 及 Windows 3.12。Linux 3.10 按 `ci/minimum.txt` 解析。定时和手动运行覆盖两个平台、三个 Python 版本和两套依赖组合，共 12 组。只上传匿名测试汇总和 CodeQL 扫描信息。
 
 在仓库根目录激活独立虚拟环境，使用 Node.js 的 npx 调用固定版本的 Pyright。
 
@@ -22,6 +22,8 @@ python tools/quality.py report local local
 Python 包的新增或修改可执行行覆盖率要求至少 90%，新模块的分支覆盖率至少 85%。应用层的 Blender 打包模块由真实 Blender 进程分别执行原形与展平路径，再合并度量，按同一门槛核对整个模块。PLY-RENDER-01 按同样门槛度量预览模块，检查四视角颜色、无色回退和两种颜色域。具体统计方法见[覆盖率检查](../tools/coverage_gate.py)。CI 在两个独立环境中分别安装直接构建的 wheel 和经 sdist 重建的 wheel。两条路径始终安装运行依赖、执行 pip check，并在源码树外读取合成 DNG 和 PLY，运行到展平科研 PLY 后对照坐标和颜色。
 
 **可编辑针迹实验。** [STITCH-01 至 STITCH-05](stitch-reconstruction.md) 在核心矩阵检验已知方向、几何直线度、引导约束、交叉冲突、输入拒绝与失败清理。STITCH-06 在真实 Blender 进程单独度量场景脚本，沿用 90% 行与 85% 分支门槛。另起进程重开文件，验证贴图已打包、每条样条的坐标和端点半径。合成用例不证明实物针序准确度。
+
+**显式研究原型。** STITCH-12 检查可见亮脊的位置、截断、去重与邻域描述。STITCH-13 固定候选与线径，验证双通道支持、相反判断、缺测和不可行层序。STITCH-14 检查相反光位的双角方向和无纹理退化。STITCH-15 核对窗口、偏序、循环拒绝和逐轴半步误差。STITCH-16 执行 CLI、检查摘要与失败清理。STITCH-06 另在 Blender 中回读经典与实验文件并检查默认隐藏的标注和灯组。实物针法盲标、留出光位及设备试绣仍待验。
 
 **依赖审计。** [审计脚本](../tools/audit.py) 对 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) 保留限时告警。仅在它是唯一发现、扫描器未报告可用修复且 LooMesh 与已安装的 Matplotlib 源码均未发现 ImageMath 引用时放行。该判定于 UTC 2027-01-15 失效。依赖本身仍受影响。
 
