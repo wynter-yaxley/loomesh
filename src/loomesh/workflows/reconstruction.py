@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -209,6 +210,17 @@ def _export(source: Path, folder: Path, blender: Path | None) -> None:
         raise RuntimeError(f"Stitch export failed (Blender exit {result.returncode})")
 
 
+def _publish(folder, output):
+    # Windows can briefly deny directory rename while another handle is open.
+    try:
+        folder.rename(output)
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) not in (5, 32) or output.exists():
+            raise
+        time.sleep(0.2)
+        folder.rename(output)
+
+
 def reconstruct(
     source: Path,
     output: Path,
@@ -237,5 +249,5 @@ def reconstruct(
         (folder / "report.json").write_text(
             json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf8"
         )
-        folder.rename(output)
+        _publish(folder, output)
     return report

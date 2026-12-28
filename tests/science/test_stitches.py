@@ -186,3 +186,27 @@ def test_failed_reconstruction(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Blender"):
         reconstruct(source, out, blender=sys.executable)
     assert not out.exists()
+
+
+def test_publish_transient_handle(tmp_path, monkeypatch):
+    from loomesh.workflows.reconstruction import _publish
+
+    folder = tmp_path / "pending"
+    folder.mkdir()
+    out = tmp_path / "published"
+    original = type(folder).rename
+    errors = [32]
+
+    def rename(path, target):
+        if errors:
+            exc = PermissionError()
+            exc.winerror = errors.pop()
+            raise exc
+        return original(path, target)
+
+    monkeypatch.setattr(type(folder), "rename", rename)
+    _publish(folder, out)
+    assert out.is_dir()
+    errors.append(5)
+    with pytest.raises(PermissionError):
+        _publish(folder, out)
