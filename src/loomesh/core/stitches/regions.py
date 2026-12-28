@@ -7,17 +7,12 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
 
-from loomesh.core.assets.textures import ROUGH_CLOTH, ROUGH_SILK
-
 from .model import ACCENT, BODY, FOLD, Chart, Guide
 from .orientation import gaussian
 
 
 def _segment(chart: Chart) -> Guide:
-    # LooMesh roughness encodes the silk response. Limit expansion to nearby
-    # high-frequency support, so the unmeasured cloth cannot become a stitch.
-    threshold = 255 * (ROUGH_CLOTH - 0.15 * (ROUGH_CLOTH - ROUGH_SILK))
-    tissue = ((chart.roughness < threshold) & chart.valid).astype("u1")
+    tissue = ((chart.response > 0.15) & chart.valid).astype("u1")
     tissue = cv2.morphologyEx(
         tissue, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     )

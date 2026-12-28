@@ -194,7 +194,7 @@ def test_study_cli(tmp_path):
         ]
     )
     report = json.loads((out / "report.json").read_bytes())
-    assert report["method"] == "experimental-stitches-v1"
+    assert report["method"] == "experimental-stitches-v2"
     assert report["study"]["lighting"]["sha256"] == list(map(digest, frames))
     for name, value in report["outputs"].items():
         assert digest(out / name) == value
@@ -206,7 +206,7 @@ def test_study_cli(tmp_path):
         assert plain["outputs"][name] == report["outputs"][name]
     old = tmp_path / "old"
     evidence = reconstruct(source, old, method="evidence", analysis_only=True)
-    assert evidence["method"] == "evidence-stitches-v2" and "study" not in evidence
+    assert evidence["method"] == "evidence-stitches-v3" and "study" not in evidence
     with np.load(old / "stitches.npz") as baseline, np.load(out / "stitches.npz") as result:
         for key in ("offsets", "radius_mm", "ids", "colors"):
             np.testing.assert_array_equal(baseline[key], result[key])

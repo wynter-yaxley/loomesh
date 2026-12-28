@@ -7,13 +7,29 @@ import numpy as np
 
 from loomesh.core.files import digest
 from loomesh.core.io_ply import vertex_layout
-from loomesh.core.registration.mapping import sample_photo_grid
+from loomesh.core.registration.mapping import map_scan_grid_to_image, sample_photo_grid
 from loomesh.core.scan import estimate_scan_frame, extract_relief_features, rasterize_scan
-from loomesh.core.stitches.chart import metric_grid, read_chart
+from loomesh.core.stitches.chart import lowpass, metric_grid, read_chart
 from loomesh.core.stitches.model import PITCH, Chart
 from loomesh.workflows.aligned_scan import prepare_aligned_scan
 from loomesh.workflows.paths import ArtifactPaths
 from loomesh.workflows.textures import read_bgr
+
+
+def _photo_scale(dx, dy, transform):
+    # Estimate the photo footprint of a scan cell across the registered field.
+    h, w = dx.shape
+    y, x = np.mgrid[0 : h - 1 : 32j, 0 : w - 1 : 32j]
+    x = np.minimum(x, w - 2)
+    y = np.minimum(y, h - 2)
+
+    def project(i, j):
+        return np.stack(map_scan_grid_to_image(x + i, y + j, dx, dy, transform), -1)
+
+    center = project(0, 0)
+    jac = np.stack([project(1, 0) - center, project(0, 1) - center], -1)
+    lengths = np.linalg.norm(jac, axis=-1)
+    return np.nanmax(lengths, axis=(0, 1)), float(np.nanmedian(lengths))
 
 
 def _aligned(ap: ArtifactPaths) -> Chart:
@@ -22,7 +38,9 @@ def _aligned(ap: ArtifactPaths) -> Chart:
         base = fit["f_full"]
     if base.shape != scan.height_mm.shape:
         raise ValueError("Inconsistent cloth fit dimensions")
-    bgr, seen = sample_photo_grid(read_bgr(ap.dng_srgb), dx, dy, scan.scan_to_image, base.shape)
+    ratios, scale = _photo_scale(dx, dy, scan.scan_to_image)
+    photo = lowpass(read_bgr(ap.dng_srgb), ratios)
+    bgr, seen = sample_photo_grid(photo, dx, dy, scan.scan_to_image, base.shape)
     paths = [
         ap.ply_frame,
         ap.ply_maps,
@@ -32,7 +50,7 @@ def _aligned(ap: ArtifactPaths) -> Chart:
         ap.flatten_surface,
     ]
     sha = hashlib.sha256("".join(map(digest, paths)).encode()).hexdigest()
-    return metric_grid(
+    chart = metric_grid(
         bgr,
         scan.height_mm - base,
         scan.observed & seen,
@@ -40,6 +58,8 @@ def _aligned(ap: ArtifactPaths) -> Chart:
         float(scan.frame["mm_per_px"]),
         sha,
     )
+    chart.photo_pitch_mm = float(scan.frame["mm_per_px"]) / scale
+    return chart
 
 
 def observations(source: Path, method: str, scale: float | None) -> Chart:
@@ -59,7 +79,7 @@ def observations(source: Path, method: str, scale: float | None) -> Chart:
     if scale is not None:
         raise ValueError("Only PNG accepts --mm-per-pixel")
     if kind == ".glb":
-        return read_chart(source)
+        return read_chart(source, antialias=method != "classic")
     if kind == ".ply":
         n, dtype, offset = vertex_layout(source)
         points = np.memmap(source, dtype, mode="r", offset=offset, shape=(n,))

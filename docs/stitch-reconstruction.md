@@ -21,7 +21,7 @@ print(report["contacts"])
 
 ## R2 观测与证据
 
-默认 `--method classic` 保留 R1 的 GLB 推断。显式传入 `--method evidence` 或 Python 参数 `method="evidence"` 才执行 R2。方法修订分别为 `straight-stitches-v1` 和 `evidence-stitches-v2`。详见[研究路线和验收表](stitch-roadmap.md)与[论文、项目和许可](references.md)。
+默认 `--method classic` 保留 R1 的 GLB 推断。显式传入 `--method evidence` 或 Python 参数 `method="evidence"` 才执行 R2。方法修订分别为 `straight-stitches-v1` 和 `evidence-stitches-v3`。详见[研究路线和验收表](stitch-roadmap.md)与[论文、项目和许可](references.md)。
 
 ```sh
 loomesh reconstruct flat.glb --method evidence --output study-r2
@@ -36,6 +36,8 @@ loomesh reconstruct ./artifact --method evidence --analysis-only --output joint
 | PNG | 已校正透视、等距采样、四周露出底布的彩色照片。必须指定正数 `--mm-per-pixel`（Python 为 `mm_per_pixel`），示例数值需按实物换算。引导摘要绑定文件内容和尺度。以边缘中位色估计前景，缺少实测高度 |
 | PLY | 毫米制、带定向法线的密集表面。复用 PCA 投影和带通高度，仅使用测到的格点。以灰色表示缺少照片。稀疏点或强褶皱宜先走扫描管线 |
 | 已展平作品目录 | 复用同次扫描栅格、已选配准、显影颜色、照片特征与底布拟合。保留照片和实测高度的共同有效区，输入摘要按上述依赖文件内容计算。须自行确认文件来自同次融合。报告的间距对应配准后网格 |
+
+缩小 PNG、GLB 贴图和配准照片时先低通，再按像素中心采样。配准照片通过投影与位移网格的采样估计缩小倍率，报告 `registered_photo_pitch_mm` 为估算的原图中位尺度。超过工作格奈奎斯特频率的细节可能丢失。原始特征直接用于分区，仅 GLB 反推粗糙度中编码的响应。历史方法用原提交复现。
 
 非 GLB 网格按输入像素中心采样并相对工作格中心输出。插值不代表新增观测。自动分区按颜色、高度、坡度及无向轴的变化分隔相接区域，有引导时沿用指定分区。越过内部边界比较高度，仅在相邻区之间有明确高差时投票。自动模式可能合并弱边界或拆分花纹。单张照片无法恢复绝对高度。
 
@@ -76,7 +78,7 @@ R2 增加以下可回查数组。索引均从零开始，使用 `np.load(path, a
 
 ## Experimental
 
-显式传入 `--method experimental` 时，在 R2 的同一份观测和直针上运行研究原型，报告修订为 `experimental-stitches-v1`。沿用 R2 的四类输入、0.15 mm 工作格、引导和输出目录约定。此入口使用已有工作格的颜色和坡度，无法补回已经丢失的原始像素、实测法线或遮挡内容。要与高分辨率局部试验比较，先统一观测尺度与有效区。
+显式传入 `--method experimental` 时，在 R2 的同一份观测和直针上运行研究原型，报告修订为 `experimental-stitches-v2`。沿用 R2 的四类输入、0.15 mm 工作格、引导和输出目录约定。此入口使用已有工作格的颜色和坡度，无法补回已经丢失的原始像素、实测法线或遮挡内容。要与高分辨率局部试验比较，先统一观测尺度与有效区。
 
 ```sh
 loomesh reconstruct flat.glb --method experimental --output study

@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
-from loomesh.core.assets.textures import bake_roughness
+from loomesh.core.assets.textures import ROUGH_CLOTH, ROUGH_SILK
 
 from .model import PITCH, Chart
 
@@ -138,7 +138,25 @@ def _height(
     return cv2.warpAffine(z, xy, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def read_chart(source: Path) -> Chart:
+def _kernel(ratio: float, size: int) -> np.ndarray:
+    if ratio <= 1.00001:
+        return np.ones(1, "f4")
+    # Symmetric windowed sinc, centred on the original pixel. Keep the pass band
+    # below the new Nyquist limit without moving the first or last sample.
+    radius = min(size, int(np.ceil(4 * min(ratio, size))))
+    taps = np.sinc(np.arange(-radius, radius + 1) * 0.88 / ratio) * np.hanning(2 * radius + 1)
+    return (taps / taps.sum()).astype("f4")
+
+
+def lowpass(image: np.ndarray, ratios: np.ndarray) -> np.ndarray:
+    """Filter only axes being decimated, in source pixels per output sample."""
+    if np.max(ratios) <= 1.00001:
+        return image
+    kx, ky = (_kernel(r, n) for r, n in zip(ratios, image.shape[1::-1], strict=True))
+    return cv2.sepFilter2D(image, -1, kx, ky, borderType=cv2.BORDER_REFLECT)
+
+
+def read_chart(source: Path, *, antialias: bool = True) -> Chart:
     """Sample glTF X,Z in millimetres on a downward-positive raster. Height is glTF Y."""
     data = source.read_bytes()
     try:
@@ -158,6 +176,8 @@ def read_chart(source: Path) -> Chart:
         m = transform.copy()
         m[:, :2] /= src.shape[1::-1]
         m[:, 2] += 0.5 * (m[:, 0] + m[:, 1])
+        if antialias:
+            src = lowpass(src, np.linalg.norm(np.linalg.inv(m[:, :2]), axis=1))
         return cv2.warpAffine(src, m, size, borderMode=cv2.BORDER_REPLICATE)
 
     # Interpolated heights outside triangle support cannot create foreground.
@@ -171,7 +191,7 @@ def read_chart(source: Path) -> Chart:
     slopes = slopes @ np.float32(rotate * [[1], [-1]])
     return Chart(
         warp(color),
-        warp(rough),
+        (ROUGH_CLOTH - warp(rough).astype("f4") / 255) / (ROUGH_CLOTH - ROUGH_SILK),
         slopes,
         height,
         valid.astype(bool),
@@ -210,18 +230,27 @@ def metric_grid(
     scale = pitch / PITCH
     matrix = np.array([[scale, 0, _MARGIN], [0, scale, _MARGIN]])
 
-    def sample(a):
-        return cv2.warpAffine(a, matrix, size, borderMode=cv2.BORDER_REPLICATE)
+    ratios = np.full(2, 1 / scale)
+    kernel = _kernel(ratios[0], max(valid.shape))
+    support = valid.astype("f4")
+    if len(kernel) > 1:
+        # No sample in the complete filter footprint may be missing.
+        line = np.ones((1, len(kernel)), "u1")
+        support = cv2.erode(cv2.erode(support, line), line.T)
 
-    mask = cv2.warpAffine(valid.astype("f4"), matrix, size) == 1
+    def sample(a):
+        return cv2.warpAffine(lowpass(a, ratios), matrix, size, borderMode=cv2.BORDER_REPLICATE)
+
+    mask = cv2.warpAffine(support, matrix, size) == 1
     color = sample(bgr) if bgr is not None else np.full((*mask.shape, 3), 174, "u1")
     z = sample(height.astype("f4")) if height is not None else np.zeros(mask.shape, "f4")
     dy, dx = np.gradient(z, PITCH)
     slopes = -np.stack((dx, dy), axis=-1)
-    rough = bake_roughness(sample(response.astype("f4")), mask)[0][..., 1]
+    feature = cv2.GaussianBlur(sample(response.astype("f4")), (0, 0), 0.8)
+    feature[~mask] = 0
     return Chart(
         color,
-        rough,
+        feature,
         slopes,
         z,
         mask,

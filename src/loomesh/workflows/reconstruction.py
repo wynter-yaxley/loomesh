@@ -83,14 +83,15 @@ def _analyze(
     _save(folder, chart, hints, stitches, ids, colors, contacts)
     revisions = {
         "classic": "straight-stitches-v1",
-        "evidence": "evidence-stitches-v2",
-        "experimental": "experimental-stitches-v1",
+        "evidence": "evidence-stitches-v3",
+        "experimental": "experimental-stitches-v2",
     }
     return {
         "method": revisions[method],
         "input": "aligned" if source.is_dir() else source.suffix.lower()[1:],
         "color_pitch_mm": chart.color_pitch_mm,
         "height_pitch_mm": chart.height_pitch_mm,
+        "registered_photo_pitch_mm": chart.photo_pitch_mm,
         "experimental": True,
         "source_sha256": chart.sha256,
         "guide_sha256": digest(guide) if guide else None,

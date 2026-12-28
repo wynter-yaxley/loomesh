@@ -13,7 +13,7 @@ NARROW, ACCENT, FOLD, BODY = 1, 2, 3, 4
 @dataclass
 class Chart:
     bgr: np.ndarray
-    roughness: np.ndarray
+    response: np.ndarray
     slopes: np.ndarray
     height: np.ndarray
     valid: np.ndarray
@@ -22,6 +22,7 @@ class Chart:
     fit_mm: float
     color_pitch_mm: float | None = None
     height_pitch_mm: float | None = None
+    photo_pitch_mm: float | None = None
 
 
 @dataclass
