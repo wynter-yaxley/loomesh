@@ -116,6 +116,7 @@ def _profile_layout(profiles):
     if not isinstance(profiles, list) or len(profiles) < 3:
         raise ValueError("capture requires profiles")
     layout = {}
+    footprints = set()
     for entry in profiles:
         name = entry["profile_id"]
         ids = entry["point_ids"]
@@ -128,6 +129,10 @@ def _profile_layout(profiles):
             or len(ids) != len(entry["samples"])
         ):
             raise ValueError("profile point IDs must uniquely identify samples in order")
+        footprint = frozenset(tuple(sample[:2]) for sample in entry["samples"])
+        if footprint in footprints:
+            raise ValueError("duplicate profile sample centers")
+        footprints.add(footprint)
         layout[name] = ids
     return layout
 

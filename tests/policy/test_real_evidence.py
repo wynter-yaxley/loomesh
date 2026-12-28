@@ -193,6 +193,7 @@ def test_controlled_evidence_rejects_missing_and_stale_results(tmp_path, monkeyp
         [],
         profiles[1:],
         [*profiles, profiles[0]],
+        [*profiles[:2], dict(profiles[2], samples=profiles[0]["samples"][::-1])],
         [*profiles[:2], dict(profiles[2], point_ids=["b", "a"])],
     ):
         captures[2]["profiles"] = invalid
