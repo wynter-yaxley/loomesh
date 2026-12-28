@@ -6,6 +6,7 @@ from scipy.spatial import KDTree
 
 from .model import ACCENT, FOLD, PITCH, Chart, Guide, Stitches
 from .orientation import gaussian as blur
+from .orientation import interior_support
 from .topology import adjacency, local_order, polish
 
 
@@ -128,12 +129,8 @@ def resolve(
     stitches: Stitches, chart: Chart, guide: Guide, owner: np.ndarray | None = None
 ) -> tuple[dict, dict]:
     """Assign supported orders and translate each whole stitch in place."""
-    xyz, widths, labels, bgr = (
-        stitches.xyz,
-        stitches.widths,
-        stitches.labels,
-        stitches.bgr,
-    )
+    xyz, widths = stitches.xyz, stitches.widths
+    labels, bgr = stitches.labels, stitches.bgr
     off = stitches.offsets
     lo, hi = off[:-1], off[1:] - 1
     start, end = xyz[lo], xyz[hi]
@@ -144,9 +141,12 @@ def resolve(
         PITCH,
         -PITCH,
     ] + chart.origin
-    cues = _evidence(chart.bgr, chart.slopes, chart.height)
-    raw = _support(centre, axis[a], bgr[a], cues) - _support(centre, axis[b], bgr[b], cues)
     px, py = np.rint(centre).astype(int).T
+    valid = interior_support(chart.valid)[py, px]
+    cues = _evidence(chart.bgr, chart.slopes, chart.height)
+    raw = np.where(
+        valid, _support(centre, axis[a], bgr[a], cues) - _support(centre, axis[b], bgr[b], cues), 0.0
+    )
     face = guide.labels[py, px]
     # Folds and accents have an explicit foreground hypothesis. Elsewhere
     # the same direction, color and relief tests apply without a layer bonus.
@@ -160,6 +160,7 @@ def resolve(
         vote = (labels[a] == raised).astype("i1") - (labels[b] == raised)
         margin, keep, conflict = local_order(raw, prior, vote)
         extra = dict(boundary_vote=vote, conflict=conflict, **adjacency(len(labels), a, b))
+    keep &= valid
     ready = np.flatnonzero(keep)
     first = np.where(margin > 0, a, b)[keep]
     second = np.where(margin > 0, b, a)[keep]
@@ -185,6 +186,7 @@ def resolve(
         "tb": tb,
         "uv_grid": centre,
         "support_difference": raw,
+        "supported": valid,
         "region_bonus": prior,
         "accepted": keep,
         "upper": np.where(keep, np.where(margin > 0, a, b), -1),

@@ -63,6 +63,7 @@ def _analyze(
             folder / "evidence.npz",
             owner=field.owner,
             axis2=field.line,
+            axis_supported=field.axis_supported,
             center_px=profiles.xy,
             width_mm=profiles.width_mm,
             spacing_mm=profiles.spacing_mm,
@@ -72,6 +73,7 @@ def _analyze(
     stitches = trace(field, profiles)
     contacts, order = resolve(stitches, chart, hints, field.owner)
     ids, colors = _palette(stitches.bgr, hints.palette)
+    support = None
     if profiles is not None:
         if method == "experimental":
             bundles = visible_bundles(chart, field, profiles)
@@ -79,8 +81,8 @@ def _analyze(
             evidence["study"] = study_outputs(
                 folder, options or StudyOptions(), stitches, ids, contacts, bundles
             )
-        _match_profiles(stitches, chart, profiles, hints, contacts, evidence)
-    _save(folder, chart, hints, stitches, ids, colors, contacts)
+        support = _match_profiles(stitches, chart, profiles, field, contacts, evidence)
+    _save(folder, chart, hints, stitches, ids, colors, contacts, support)
     revisions = {
         "classic": "straight-stitches-v1",
         "evidence": "evidence-stitches-v3",
@@ -105,7 +107,7 @@ def _analyze(
     }
 
 
-def _match_profiles(stitches, chart, profiles, hints, contacts, evidence):
+def _match_profiles(stitches, chart, profiles, field, contacts, evidence):
     xy = stitches.xyz[:, :2] / [PITCH, -PITCH] + chart.origin
     _, match = KDTree(profiles.xy).query(xy, distance_upper_bound=1)
     index = np.asarray(match)
@@ -117,10 +119,46 @@ def _match_profiles(stitches, chart, profiles, hints, contacts, evidence):
     contacts["near_profile"] = supported
     ends = np.column_stack((stitches.offsets[:-1], stitches.offsets[1:] - 1))
     x, y = np.rint(xy[ends]).astype(int).transpose(2, 0, 1)
-    contacts["end_in_region"] = hints.labels[y, x] == stitches.labels[:, None]
+    contacts["end_in_region"] = field.labels[y, x] == stitches.labels[:, None]
+    return _support_class(stitches, xy, field, profiles, index, contacts, evidence)
 
 
-def _save(folder, chart, hints, stitches, ids, colors, contacts):
+def _support_class(stitches, xy, field, profiles, index, contacts, evidence):
+    # Compare the unoriented axis in image coordinates, before reporting proximity
+    # as support. An entire generated stroke is never a measured penetration pair.
+    offsets = stitches.offsets
+    v = xy[offsets[1:] - 1] - xy[offsets[:-1]]
+    angle = 2 * np.arctan2(v[:, 1], v[:, 0])
+    axes = np.repeat(np.column_stack((np.cos(angle), np.sin(angle))), stitches.lengths, axis=0)
+    labels = np.repeat(stitches.labels, stitches.lengths)
+    x, y = np.rint(xy).astype(int).T
+
+    def supported(x, y, axis, group):
+        return (
+            field.axis_supported[y, x]
+            & (field.labels[y, x] == group)
+            & ((field.line[y, x] * axis).sum(1) >= np.cos(np.deg2rad(30)))
+        )
+
+    directed = supported(x, y, axes, labels)
+    j = np.flatnonzero(index >= 0)
+    u, v = np.rint(profiles.xy[index[j]]).astype(int).T
+    matched = np.zeros(len(x), bool)
+    matched[j] = directed[j] & supported(u, v, axes[j], labels[j])
+
+    def fraction(mask):
+        return (np.add.reduceat(mask.astype(int), offsets[:-1]) / stitches.lengths).astype("f4")
+
+    contacts["profile_fraction"] = fraction(matched)
+    contacts["axis_fraction"] = fraction(directed)
+    level = (contacts["axis_fraction"] >= 0.5).astype("u1") + (contacts["profile_fraction"] >= 0.5)
+    evidence["support"] = dict(
+        zip(("generated", "direction", "profile"), np.bincount(level, minlength=3).tolist(), strict=True)
+    )
+    return level
+
+
+def _save(folder, chart, hints, stitches, ids, colors, contacts, support):
     np.savez_compressed(folder / "contacts.npz", **contacts)
     np.savez_compressed(
         folder / "regions.npz",
@@ -138,6 +176,7 @@ def _save(folder, chart, hints, stitches, ids, colors, contacts):
         groups=stitches.labels,
         ids=ids,
         colors=colors,
+        **({} if support is None else {"support": support}),
     )
 
 

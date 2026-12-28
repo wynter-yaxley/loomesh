@@ -189,8 +189,11 @@ def read_chart(source: Path, *, antialias: bool = True) -> Chart:
     rotate = affine[:2] / np.linalg.norm(affine[:2], axis=1, keepdims=True)
     slopes = (warp(normal)[..., :2].astype("f4") - 127.5) / 127.5
     slopes = slopes @ np.float32(rotate * [[1], [-1]])
+    bgr = warp(color)
+    if antialias:
+        _extend((bgr, slopes, height), valid.astype(bool))
     return Chart(
-        warp(color),
+        bgr,
         (ROUGH_CLOTH - warp(rough).astype("f4") / 255) / (ROUGH_CLOTH - ROUGH_SILK),
         slopes,
         height,
@@ -206,6 +209,17 @@ def read_chart(source: Path, *, antialias: bool = True) -> Chart:
             )
         ),
     )
+
+
+def _extend(data, valid):
+    # Only supply finite values to stencils. The observation mask remains separate.
+    if not valid.all():
+        y, x = np.nonzero(~valid)
+        near = np.empty((2, *valid.shape), dtype=np.int32)
+        distance_transform_edt(~valid, return_distances=False, return_indices=True, indices=near)
+        rows, cols = near[:, y, x]
+        for a in data:
+            a[y, x] = a[rows, cols]
 
 
 def metric_grid(
@@ -244,9 +258,11 @@ def metric_grid(
     mask = cv2.warpAffine(support, matrix, size) == 1
     color = sample(bgr) if bgr is not None else np.full((*mask.shape, 3), 174, "u1")
     z = sample(height.astype("f4")) if height is not None else np.zeros(mask.shape, "f4")
+    response_grid = sample(response.astype("f4"))
+    _extend((z, color, response_grid), mask)
     dy, dx = np.gradient(z, PITCH)
     slopes = -np.stack((dx, dy), axis=-1)
-    feature = cv2.GaussianBlur(sample(response.astype("f4")), (0, 0), 0.8)
+    feature = cv2.GaussianBlur(response_grid, (0, 0), 0.8)
     feature[~mask] = 0
     return Chart(
         color,

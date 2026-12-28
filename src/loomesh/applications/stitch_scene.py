@@ -28,9 +28,12 @@ def _layers(scene: Any, data: dict) -> None:
     scene.collection.children.link(dest)
     xyz, offsets, ids = data["xyz_mm"] * 0.001, data["offsets"], data["ids"]
     group = data["groups"]
-    for idx in np.unique(group):
-        which = np.flatnonzero(group == idx)
+    levels = data.get("support", np.zeros_like(group))
+    for idx, level in np.unique(np.column_stack((group, levels)), axis=0):
+        which = np.flatnonzero((group == idx) & (levels == level))
         label = f"Region {idx:03d}"
+        if "support" in data:
+            label += " · " + ("Generated", "Direction", "Profile")[level]
         curve = bpy.data.curves.new(label, "CURVE")
         curve.dimensions = "3D"
         curve.resolution_u = 1
@@ -42,6 +45,8 @@ def _layers(scene: Any, data: dict) -> None:
         pivot = xyz[offsets[which]].mean(axis=0)
         obj.location = pivot
         obj["region_id"] = int(idx)
+        if "support" in data:
+            obj["support"] = int(level)
         swatches, remap = np.unique(ids[which], return_inverse=True)
         for mid in swatches:
             curve.materials.append(palette[mid])

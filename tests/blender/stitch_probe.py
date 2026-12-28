@@ -11,6 +11,7 @@ with np.load(Path(bpy.data.filepath).with_suffix(".npz")) as f:
     xyz = f["xyz_mm"]
     off = f["offsets"]
     radii = f["radius_mm"]
+    levels = f.get("support", np.zeros_like(labels))
 curves = [ob for ob in bpy.context.scene.objects if "region_id" in ob]
 bundles = Path(bpy.data.filepath).with_name("bundles.npz")
 if bundles.exists():
@@ -23,12 +24,14 @@ if bundles.exists():
 else:
     assert "Experimental observations" not in bpy.data.collections
     assert len(curves) == len([ob for ob in bpy.context.scene.objects if ob.type == "CURVE"])
-assert len(curves) == len(np.unique(labels))
+assert sorted((ob["region_id"], ob.get("support", 0)) for ob in curves) == [
+    tuple(row) for row in np.unique(np.column_stack((labels, levels)), axis=0)
+]
 assert bpy.data.objects["Source reference"].hide_render
 assert sum(1 for i in bpy.data.images if i.packed_file) >= 3
 worst = 0.0
 for ob in curves:
-    indices = np.flatnonzero(labels == ob["region_id"])
+    indices = np.flatnonzero((labels == ob["region_id"]) & (levels == ob.get("support", 0)))
     for spline, i in zip(ob.data.splines, indices, strict=True):
         assert spline.type == "POLY"
         pts = np.empty((len(spline.points), 4), "f4")

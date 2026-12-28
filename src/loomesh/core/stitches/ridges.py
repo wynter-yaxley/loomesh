@@ -57,6 +57,7 @@ def ridges(chart: Chart, field: Field) -> Ridges:
         pitch = chart.color_pitch_mm
     resolution = max(1.0, (pitch or PITCH) / PITCH)
     y, x = np.nonzero(field.labels)
+    support = chart.valid.astype("f4")
     parts = [np.empty((0, 5), "f4")]
     steps = np.arange(-12, 13, dtype="f4")
     for block in range(0, len(y), 24000):
@@ -70,6 +71,7 @@ def ridges(chart: Chart, field: Field) -> Ridges:
         profile = cv2.remap(image, grid, None, cv2.INTER_LINEAR)
         good, shift, width, spacing, strength = _measure(profile, resolution)
         good &= np.all(ids == ids[:, 12:13], axis=1)
+        good &= (cv2.remap(support, grid, None, cv2.INTER_LINEAR) == 1).all(1)
         centers = p[good] + shift[good, None] * normal[good]
         parts.append(
             np.column_stack((centers, width[good] * PITCH, spacing[good] * PITCH, strength[good]))

@@ -44,6 +44,7 @@ loomesh reconstruct ./artifact --method evidence --analysis-only --output joint
 R2 增加以下可回查数组。索引均从零开始，使用 `np.load(path, allow_pickle=False)` 读取。
 
 - `evidence.npz` 中 `axis2` 为二倍角余弦和正弦，`owner` 为边界较高侧的区域编号，0 表示未知。`center_px` 是工作格中的列行坐标。沿轴的法线取横截面，通过局部抛物线峰、半高交点和邻峰估计 `width_mm`、`spacing_mm` 和 `contrast`。对比度为归一化亮度差，单独 PLY 使用毫米高度差。要求同区完整剖面、可分辨宽度和邻峰。一个线束可产生许多样本。
+- R2.1 逐针输出 `stitches.npz/support` 和报告中的 `support` 数量。0 Generated 表示补全，1 Direction 表示至少一半控制点有本区方向支持，2 Profile 另要求至少一半控制点有同区同向近邻剖面。方向偏差上限 15°，能量与一致性在先验融合前判定。`evidence.npz/axis_supported` 标记有观测支持的方向，`contacts.npz/axis_fraction` 和 `profile_fraction` 保存比例。Blender 区域内按来源分对象，可按名称筛选。亮脊、剖面是可见观测，三个等级的完整直针和针孔仍属推断。
 - `contacts.npz` 中 `profile_index` 为控制点一格内最近的剖面编号，−1 表示无。`near_profile` 仅表示该针存在邻近样本，`end_in_region` 记录两端是否落入本区。所有端点均为推断。分散播种后按剩余空隙补针，可分辨线束的相对宽度只对生成半径做有限修正。
 - `boundary_vote` 为 +1 时支持 a 在上，−1 时支持 b 在上，0 表示无票。`conflict` 标出强冲突。`indptr[i]:indptr[i+1]` 切出第 i 针的 `neighbor` 和 `contact_index`，包含未知交叉。上下约束仅改变整针高度，优先维持层序，再争取净空。没有推导生产针序。
 

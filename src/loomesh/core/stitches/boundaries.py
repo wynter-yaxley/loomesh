@@ -5,7 +5,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 from .model import BODY, Chart, Guide
-from .orientation import gaussian
+from .orientation import gaussian, interior_support
 
 
 def split_regions(chart: Chart, guide: Guide, line: np.ndarray) -> Guide:
@@ -62,5 +62,5 @@ def boundary_owner(chart: Chart, labels: np.ndarray) -> np.ndarray:
         for box in (left, right):
             np.maximum(high[box], winner, out=high[box], where=ok)
             np.minimum(low[box], winner, out=low[box], where=ok)
-    high[low != high] = 0
+    high[(low != high) | ~interior_support(chart.valid)] = 0
     return high

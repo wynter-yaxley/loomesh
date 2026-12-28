@@ -147,6 +147,9 @@ def orientation(chart: Chart, guide: Guide) -> Field:
     off = gaussian(dx * dy + 0.65 * p * q, 3.2)
     a, b = ay - ax, -2 * off
     conf = np.hypot(a, b) / (ax + ay + 1e-6)
+    # Confidence is measured before any guide or extrapolation. A uniform patch
+    # can still receive display strokes, but has no measured orientation.
+    supported = (conf >= 0.4) & (ax + ay > 0.0015) & interior_support(chart.valid)
     angle = 0.5 * np.arctan2(b, a)
     prior = angle if guide.angles is None else guide.angles.astype("f4")
     bias = np.clip(0.66 - 1.2 * conf, 0, 0.66)
@@ -165,4 +168,11 @@ def orientation(chart: Chart, guide: Guide) -> Field:
         + 0.16 * np.clip(cv2.distanceTransform((group > 0).astype("u1"), cv2.DIST_L2, 5) / 22, 0, 1)
     )
     line = _directors(np.dstack((np.cos(theta), np.sin(theta))), family, colors, conf, prior)
-    return Field(group, family, colors, line, depth, gaussian(z, 4.5), chart.origin)
+    return Field(
+        group, family, colors, line, depth, gaussian(z, 4.5), chart.origin, axis_supported=supported
+    )
+
+
+def interior_support(valid: np.ndarray) -> np.ndarray:
+    """Reserve the two arms of a local probe and its derivative footprint."""
+    return cv2.erode(valid.astype("u1"), np.ones((11, 11), "u1"), borderValue=0).astype(bool)

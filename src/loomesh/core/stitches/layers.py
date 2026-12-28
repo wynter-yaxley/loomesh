@@ -55,7 +55,7 @@ def _votes(chart, vector, c):
             out[ii] = np.where(support[row, col] >= 0.5, score_a - score_b, 0.0)
         return out
 
-    return margin(image), margin(scan)
+    return margin(image) * c["supported"], margin(scan) * c["supported"]
 
 
 def _decide(photo, normal, c):

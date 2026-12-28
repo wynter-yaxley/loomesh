@@ -43,6 +43,7 @@ class Field:
     surface: np.ndarray
     origin: np.ndarray
     owner: np.ndarray | None = None
+    axis_supported: np.ndarray | None = None
 
 
 @dataclass
